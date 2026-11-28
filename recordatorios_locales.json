@@ -1,0 +1,10 @@
+[
+  {
+    "reminder_id": "147",
+    "created_at": "2026-11-29 00:08:37",
+    "text": "",
+    "scheduled_at": "2026-11-29 12:30",
+    "tone": "tono1",
+    "status": "pending"
+  }
+]
