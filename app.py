@@ -11,7 +11,9 @@ from datetime import datetime
 from urllib.parse import urljoin
 
 import requests
-from flask import Flask, jsonify, request
+from flask import Flask, request, jsonify
+import json
+import os
 
 from PedidoPienso.PedidoPiensoAgent import PedidoPiensoAgent
 from PedidoPienso.PedidoPiensoPrompt import PedidoPiensoPrompt
@@ -35,6 +37,20 @@ logging.basicConfig(
     format="%(asctime)s | %(levelname)s | %(message)s",
 )
 logger = logging.getLogger("participant_agent")
+
+ARCHIVO_PEDIDOS = "pedidos_registrados.json"
+
+def cargar_pedidos():
+    if os.path.exists(ARCHIVO_PEDIDOS):
+        with open(ARCHIVO_PEDIDOS, "r", encoding="utf-8") as f:
+            return json.load(f)
+    return []
+
+def guardar_pedido_local(pedido_creado):
+    pedidos = cargar_pedidos()
+    pedidos.insert(0, pedido_creado)
+    with open(ARCHIVO_PEDIDOS, "w", encoding="utf-8") as f:
+        json.dump(pedidos, f, ensure_ascii=False, indent=2)
 
 
 def build_brain_headers():
@@ -123,7 +139,13 @@ def create_pedido(granja, fecha_pedido, lote_granja, lines, metadata=None, obser
         "observaciones": observaciones or "",
         "metadata": metadata or {},
     }
-    return brain_post("/participant_api/pedidos", payload)
+    resultado = brain_post("/participant_api/pedidos", payload)
+    
+    # Guardem la comanda creada localment perquè el GET /api/pedidos la pugui mostrar
+    if isinstance(resultado, dict) and "pedido" in resultado:
+        guardar_pedido_local(resultado["pedido"])
+        
+    return resultado
 
 
 def list_reminders(include_closed=False, limit=10):
@@ -268,6 +290,15 @@ def health():
             "implemented_agents": ["PedidoPienso", "Recordatorios"],
         }
     ), 200
+
+@app.route("/api/pedidos", methods=["GET"])
+def api_get_pedidos():
+    pedidos = cargar_pedidos()
+    return jsonify({
+        "ok": True,
+        "count": len(pedidos),
+        "pedidos": pedidos,
+    }), 200
 
 
 @app.route("/register", methods=["POST"])
