@@ -97,12 +97,7 @@ class ReminderAgent:
         reminder["Texto"] = (reminder.get("Texto") or "").strip()
         reminder["Fecha"] = (reminder.get("Fecha") or "").strip()
         reminder["Hora"] = (reminder.get("Hora") or "").strip()
-
-        tono = (reminder.get("Tono") or "tono1").strip()
-        if tono in self.VALID_TONES:
-            reminder["Tono"] = tono
-        else:
-            reminder["Tono"] = "tono1"
+        reminder["Tono"] = self._normalize_tone(reminder.get("Tono"))
 
 
     # Descripción: Marca Validado como "No" y devuelve el estado a REM_CAPTURE cuando falla la validación del recordatorio, asignando un mensaje claro para pantalla y voz según el motivo concreto del fallo.
@@ -129,7 +124,8 @@ class ReminderAgent:
     # Descripción: Valida el tono del recordatorio y consulta el estado del turno anterior para verificar que sea REM_CONFIRM. Si aún no había la confirmación previa (REM_CONFIRM) se muestra un resumen y se pide a continuación la confirmación. 
     def _resolve_creation_or_confirm(self, model_parms, reminder, estado, validation_result):
         # Aplicamos el tono normalizado devuelto por validateReminder (o el actual si no viene).
-        reminder["Tono"] = validation_result.get("tone", reminder["Tono"])
+        normalized = validation_result.get("reminder") or reminder
+        reminder.update(normalized)
         model_parms["Validado"] = "Si"
 
         # Consultamos el estado del turno anterior de forma segura para exigir confirmación previa.
@@ -162,6 +158,7 @@ class ReminderAgent:
         try: 
             # Llamada al helper de Brain con createReminder(), obtiene resultado
             creado = self.createReminder(reminder)
+            self.set_message("Recordatorio creado.", "Recordatorio creado.")
             # En caso de que corresponda finalizar conversación tras crear: 
             if self.should_end_conversation_after_create(creado):
                 self.end_conversation()
@@ -197,7 +194,9 @@ class ReminderAgent:
         # Delega en validateReminder() la comprobación de fecha, hora, futuro y tono. 
         validation_result = self.validateReminder(reminder)
         if not validation_result.get("valid"):
-            self._handle_validation_error(model_parms, validation_result.get("reason", ""))
+            if isinstance(validation_result.get("reminder"), dict):
+                reminder.update(validation_result["reminder"])
+            self._handle_validation_error(model_parms, validation_result.get("reason") or validation_result.get("error", ""))
             return
 
         self._resolve_creation_or_confirm(model_parms, reminder, estado, validation_result)
@@ -266,7 +265,7 @@ class ReminderAgent:
             f = (now + timedelta(days=2)).strftime("%d-%m-%Y")
 
         # Normalizacion hora
-        if h in {"mediodía", "mediodia", "a mediodía", "a mediodía"}:
+        if h in {"mediodía", "mediodia", "a mediodia", "a mediodía"}:
             h = "12:00"
         elif h in {"esta tarde", "por la tarde", "tarde"} and not f:
             f = now.strftime("%d-%m-%Y")
@@ -293,7 +292,7 @@ class ReminderAgent:
     def _parse_time(self, hora_str):
         if not hora_str:
             return None
-        cleaned = hora_str.strip.lower().replace("h", ":")
+        cleaned = hora_str.strip().lower().replace("h", ":")
         for fmt in ("%H:%M", "%H:%M:%S"):
             try:
                 return datetime.strptime(cleaned, fmt).time()
@@ -314,10 +313,10 @@ class ReminderAgent:
         data = reminder if (isinstance(reminder, dict)) else {}
         now = datetime.now()
 
-        reminder_id = str(data.get("RemindeId") or "").strip()
+        reminder_id = str(data.get("ReminderId") or "").strip()
         raw_text = data.get("Texto")
         texto = raw_text.strip() if isinstance(raw_text, str) else ""
-        tono = self._normalize_tone(data.get("Tono"))
+        tono = self._normalizeTone(data.get("Tono"))
 
         fecha_raw, hora_raw = self._normalize_natural_datetime(data.get("Fecha"), data.get("Hora"), now)
 
@@ -325,6 +324,7 @@ class ReminderAgent:
             "ReminderId": reminder_id,
             "Texto": texto,
             "Fecha": fecha_raw,
+            "Hora": hora_raw,
             "Tono": tono,
         }
 
@@ -423,11 +423,18 @@ class ReminderAgent:
         normalized = validation["reminder"]
         scheduled_at = validation["scheduled_at"]
 
-        return self.brain_api["create_reminder"](
+        resultado = self.brain_api["create_reminder"](
             text=normalized["Texto"],
             scheduled_at=scheduled_at,
             tone=normalized["Tono"],
         )
+
+        if isinstance(reminder, dict):
+            reminder.update(normalized)
+            creado = resultado.get("reminder") if isinstance(resultado, dict) else {}
+            if isinstance(creado, dict) and creado.get("reminder_id") is not None:
+                reminder["ReminderId"] = str(creado["reminder_id"])
+        return resultado
         
 
     def handle_cancel_state(self):
@@ -486,29 +493,29 @@ class ReminderAgent:
 
 
     # Descripción: Toma el diccionario del recordatorio, formatea la fecha y hora a la exigida -> YYY-MM-DD HH:MM, normaliza el tono y llama a brain_api["create_reminder"] para guardarlo en Brain, registrando el ReminderId asignado y fijando el mensaje de confirmación si la llamada tiene éxito. 
-    def createReminder(self, reminder):
-        if not isinstance(reminder, dict):  # Validación de entrada: DEBE ser un diccionario
-            raise ValueError("Datos de recordatorio inválidos.")
+    # def createReminder(self, reminder):
+    #     if not isinstance(reminder, dict):  # Validación de entrada: DEBE ser un diccionario
+    #         raise ValueError("Datos de recordatorio inválidos.")
 
-        scheduled_at = self._format_scheduled_at(   # Normalización de fecha y hora
-            reminder.get("Fecha"),
-            reminder.get("Hora"),
-        )
-        texto = (reminder.get("Texto") or "").strip()   # Limpia Texto
-        tono = (reminder.get("Tono") or "tono1").strip()    # Limpia tono
-        if tono not in self.VALID_TONES:    # Si el tono no es válido se asigna el tono1
-            tono = "tono1"
+    #     scheduled_at = self._format_scheduled_at(   # Normalización de fecha y hora
+    #         reminder.get("Fecha"),
+    #         reminder.get("Hora"),
+    #     )
+    #     texto = (reminder.get("Texto") or "").strip()   # Limpia Texto
+    #     tono = (reminder.get("Tono") or "tono1").strip()    # Limpia tono
+    #     if tono not in self.VALID_TONES:    # Si el tono no es válido se asigna el tono1
+    #         tono = "tono1"
 
-        resultado = self.brain_api["create_reminder"](  # Llamada a Brain
-            text=texto,
-            scheduled_at=scheduled_at,
-            tone=tono,
-        )
+    #     resultado = self.brain_api["create_reminder"](  # Llamada a Brain
+    #         text=texto,
+    #         scheduled_at=scheduled_at,
+    #         tone=tono,
+    #     )
 
-        creado = resultado.get("reminder") if isinstance(resultado, dict) else {}  # Si resultado es un diccionario, obtener "reminder" 
-        if isinstance(creado, dict) and creado.get("reminder_id") is not None: # Si creado es un diccionario y reminder existe:
-            reminder["ReminderId"] = str(creado["reminder_id"]) # Se convierte a str y se guarda.
+    #     creado = resultado.get("reminder") if isinstance(resultado, dict) else {}  # Si resultado es un diccionario, obtener "reminder" 
+    #     if isinstance(creado, dict) and creado.get("reminder_id") is not None: # Si creado es un diccionario y reminder existe:
+    #         reminder["ReminderId"] = str(creado["reminder_id"]) # Se convierte a str y se guarda.
 
-        reminder["Tono"] = tono
-        self.set_message("Recordatorio creado.", "Recordatorio creado.")
-        return resultado
+    #     reminder["Tono"] = tono
+    #     self.set_message("Recordatorio creado.", "Recordatorio creado.")
+    #     return resultado
