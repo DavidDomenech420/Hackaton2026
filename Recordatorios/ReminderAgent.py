@@ -63,15 +63,173 @@ class ReminderAgent:
     def set_llm_response(self, llm_response):
         self.chatGPTResponse = llm_response
 
-    def validateResponse(self):
-        raise NotImplementedError(
-            "Implementa validateResponse para validar datos y estados."
+    # Verifica que self.chatGPTResponse, Model_parms, Estado y Reminder existan y tengan los tipos de diccionario o cadena esperados. Finalmente devuelve esa tupla verificada y lista para usarse. 
+    def _ensure_valid_structure(self):
+        if not isinstance(self.chatGPTResponse, dict):  #   Si no es un diccionario
+            self.chatGPTResponse = self.build_default_state()   
+
+        self.chatGPTResponse["ModelName"] = self.AGENT_NAME # Forzamos el ModelName para que no dependa de lo que devuelva el LLM.
+
+        # Model_parms -> guarda el estado interno de la conversación con el agente 
+        model_parms = self.chatGPTResponse.get("ModelParms")    # Hacemos el .get por si acaso no existe, para no lanzar KeyError
+        if not isinstance(model_parms, dict): 
+            model_parms = {}
+            self.chatGPTResponse["ModelParms"] = model_parms
+
+        estado = str(model_parms.get("Estado") or "REM_WAITING_REQUEST").strip()    # Obtenemos el estado. Si devuelve None, se usa REM_WAITING_REQUEST.
+
+        # Si el estado no está en la lista permitida
+        if estado not in self.VALID_STATES:
+            estado = "REM_CAPTURE"
+
+       # Extraemos reminder; si no es válido creamos uno default (vacío)
+        reminder = model_parms.get("Reminder")
+        if not isinstance(reminder, dict):
+            reminder = self.build_default_reminder()
+            model_parms["Reminder"] = reminder
+
+        return model_parms, estado, reminder
+
+
+    def _normalize_reminder_fields(self, reminder):
+        # Conierte (en caso de None) a "", para pasarlo por el .strip()
+        reminder["ReminderId"] = str(reminder.get("ReminderId") or "").strip()
+        reminder["Texto"] = (reminder.get("Texto") or "").strip()
+        reminder["Fecha"] = (reminder.get("Fecha") or "").strip()
+        reminder["Hora"] = (reminder.get("Hora") or "").strip()
+
+        tono = (reminder.get("Tono") or "tono1").strip()
+        if tono in self.VALID_TONES:
+            reminder["Tono"] = tono
+        else:
+            reminder["Tono"] = "tono1"
+
+
+    # Descripción: Marca Validado como "No" y devuelve el estado a REM_CAPTURE cuando falla la validación del recordatorio, asignando un mensaje claro para pantalla y voz según el motivo concreto del fallo.
+    def _handle_validation_error(self, model_parms, reason):
+        # Verificación manual del validado del LLM, mira los posibles casos de error
+        model_parms["Validado"] = "No"
+        model_parms["Estado"] = "REM_CAPTURE"
+
+        # Elección del mensaje por pantalla y voz 
+        if reason == "past_datetime":   
+            self.set_message(
+                "Esa fecha y hora ya han pasado. Dime otra fecha u hora válida.",  # Pantalla
+                "Esa fecha y hora ya han pasado. Dime otra.",   # Voz
+            )
+        elif reason == "missing_date": 
+            self.set_message("¿Qué fecha quieres para el recordatorio?", "¿Qué fecha quieres?")
+        elif reason == "missing_time":
+            self.set_message("A qué hora quieres el recordatorio?", "¿A qué hora?")
+        else: 
+            self.set_message(
+                "La fecha o la hora son inválidas. Indícalas de nuevo", "Fecha u hora no válidas. Dímelas de nuevo.",
+            )
+
+    # Descripción: Valida el tono del recordatorio y consulta el estado del turno anterior para verificar que sea REM_CONFIRM. Si aún no había la confirmación previa (REM_CONFIRM) se muestra un resumen y se pide a continuación la confirmación. 
+    def _resolve_creation_or_confirm(self, model_parms, reminder, estado, validation_result):
+        # Aplicamos el tono normalizado devuelto por validateReminder (o el actual si no viene).
+        reminder["Tono"] = validation_result.get("tone", reminder["Tono"])
+        model_parms["Validado"] = "Si"
+
+        # Consultamos el estado del turno anterior de forma segura para exigir confirmación previa.
+        prev_model_parms = (
+            self.prevState.get("ModelParms") if isinstance(self.prevState, dict) else {}
+        )
+        prev_estado = (
+            prev_model_parms.get("Estado") if isinstance(prev_model_parms, dict) else ""
         )
 
+        # Solo permitimos pasar a REM_CREATE si el turno anterior ya estaba en REM_CONFIRM.
+        if estado == "REM_CREATE" and prev_estado == "REM_CONFIRM":
+            model_parms["Estado"] = "REM_CREATE"
+            self.set_message("Creando recordatorio...", "Creando recordatorio.")
+        else:
+            # Si aún no había confirmación previa válida, mostramos resumen y pedimos confirmar.
+            model_parms["Estado"] = "REM_CONFIRM"
+            desc = reminder["Texto"] if reminder["Texto"] else "Alarma sin texto"
+           
+            resumen = (
+                f"Confirmas: {desc} el {reminder['Fecha']} "
+                f"a las {reminder['Hora']} ({reminder['Tono']})?"
+            )
+            self.set_message(resumen, resumen)
+
+
+
+    # Descripción: intenta crear el recordatorio. Mira si conviene cerrar la conversación con el agente. Contiene un catch en caso de que no se haya podido crear, con un mensaje de error correspondiente. 
+    def _execute_create_flow(self, model_parms, reminder):
+        try: 
+            # Llamada al helper de Brain con createReminder(), obtiene resultado
+            creado = self.createReminder(reminder)
+            # En caso de que corresponda finalizar conversación tras crear: 
+            if self.should_end_conversation_after_create(creado):
+                self.end_conversation()
+        except Exception as e: # Como un catch exception e en Java 
+            if self.logger:
+                self.logger.error(f"Error creando recordatorio: {e}")
+            # En este caso, revertimos la validación y devolvemos el flujo a REM_CAPTURE
+            model_parms["Estado"] = "REM_CAPTURE"
+            model_parms["Validado"] = "No"
+
+            self.set_message(
+                "No se pudo crear el recordatorio. Inténtalo de nuevo.",
+                "Error al crear el recordatorio",
+            )
+
+            
+    # Descripción: coordina la revisión de la estructura y los camps del recordatorio y delega a validateReminder() junto con los helpers anteriores para decidir si toca pedir datos, confirmar o crear. 
+    def validateResponse(self):
+        model_parms, estado, reminder = self._ensure_valid_structure()
+        self._normalize_reminder_fields(reminder)
+
+        # En estados de salida, espera inicial, consulta o cancelación no se valida la creación
+        if estado in {"REM_EXIT", "REM_WAITING_REQUEST", "REM_INFO_LIST", "REM_CANCEL"}:
+            model_parms["Validado"] = "No"
+            model_parms["Estado"] = estado
+
+            self.set_message(
+                self.chatGPTResponse.get("Message_text"),
+                self.chatGPTResponse.get("Message_voice"),
+            )
+            return
+
+        # Delega en validateReminder() la comprobación de fecha, hora, futuro y tono. 
+        validation_result = self.validateReminder(reminder)
+        if not validation_result.get("valid"):
+            self._handle_validation_error(model_parms, validation_result.get("reason", ""))
+            return
+
+        self._resolve_creation_or_confirm(model_parms, reminder, estado, validation_result)
+
+
+
+    # Descripción: Lee el estado y la validación resultantes del turno para cerrar la conversación en REM_EXIT, delegar en los manejadores opcionales de consulta o cancelación, o lanzar la creación real cuando el estado es REM_CREATE y está validado. 
     def processResponse(self):
-        raise NotImplementedError(
-            "Implementa processResponse para procesar datos."
-        )
+        model_parms = self.chatGPTResponse.get("ModelParms", {})
+        estado = model_parms.get("Estado")
+        validado = model_parms.get("Validado")
+        reminder = model_parms.get("Reminder", {})
+
+        # Cierre explícito del agente cuando el usuario quiere salir.
+        if estado == "REM_EXIT":
+            self.set_message("Saliendo de recordatorios.", "Saliendo.")
+            self.end_conversation()
+            return
+
+        # Estados opcionales de consulta y cancelación.
+        if estado == "REM_INFO_LIST":
+            self.handle_info_state()
+            return
+
+        if estado == "REM_CANCEL":
+            self.handle_cancel_state()
+            return
+
+        # Doble comprobación antes de crear: estado REM_CREATE y Validado == "Si".
+        if estado == "REM_CREATE" and validado == "Si":
+            self._execute_create_flow(model_parms, reminder)
+
 
     #Funciones auxiliares para el validateReminder
 
@@ -302,3 +460,55 @@ class ReminderAgent:
             "delete_conversation": self.delete_conversation_requested,
             "agent_state": self.chatGPTResponse,
         }
+
+    # Descripción: recibe cadenas de fecha y hora, limpia los espacios con strip() y prueba una variedad de posibles formatos, devolviendo una fecha universal para el proyecto. Devuelve un error si falta alguno de los campos o si se sale de los formatos establecidos. 
+    def _format_scheduled_at(self, fecha_str, hora_str): 
+        fecha = (fecha_str or "").strip() # Limpieza de valores antes de convertirlos
+        hora = (hora_str or "").strip() # Si es Null, lo conevierte en "". 
+        if not fecha or not hora:  # Si la fecha o la hora es "" / null, lanzar un error
+            raise ValueError("Fecha y hora son obligatorias.")
+        for fmt in (    # Prueba posibles formatos de fecha.  
+            "%Y-%m-%d %H:%M",
+            "%Y-%m-%d %H:%M:%S",
+            "%d-%m-%Y %H:%M",
+            "%d-%m-%Y %H:%M:%S",
+            "%d/%m/%Y %H:%M",
+            "%d/%m/%Y %H:%M:%S",
+            "%Y/%m/%d %H:%M",
+            "%Y/%m/%d %H:%M:%S",
+        ):
+            try: 
+                dt = datetime.strptime(f"{fecha} {hora}", fmt)
+                return dt.strftime("%Y-%m-%d %H:%M") # Data final, vàlida per lectura
+            except ValueError:
+                continue
+        raise ValueError(f"Formato de fecha/hora no soportado: '{fecha}' '{hora}'")
+
+
+    # Descripción: Toma el diccionario del recordatorio, formatea la fecha y hora a la exigida -> YYY-MM-DD HH:MM, normaliza el tono y llama a brain_api["create_reminder"] para guardarlo en Brain, registrando el ReminderId asignado y fijando el mensaje de confirmación si la llamada tiene éxito. 
+    def createReminder(self, reminder):
+        if not isinstance(reminder, dict):  # Validación de entrada: DEBE ser un diccionario
+            raise ValueError("Datos de recordatorio inválidos.")
+
+        scheduled_at = self._format_scheduled_at(   # Normalización de fecha y hora
+            reminder.get("Fecha"),
+            reminder.get("Hora"),
+        )
+        texto = (reminder.get("Texto") or "").strip()   # Limpia Texto
+        tono = (reminder.get("Tono") or "tono1").strip()    # Limpia tono
+        if tono not in self.VALID_TONES:    # Si el tono no es válido se asigna el tono1
+            tono = "tono1"
+
+        resultado = self.brain_api["create_reminder"](  # Llamada a Brain
+            text=texto,
+            scheduled_at=scheduled_at,
+            tone=tono,
+        )
+
+        creado = resultado.get("reminder") if isinstance(resultado, dict) else {}  # Si resultado es un diccionario, obtener "reminder" 
+        if isinstance(creado, dict) and creado.get("reminder_id") is not None: # Si creado es un diccionario y reminder existe:
+            reminder["ReminderId"] = str(creado["reminder_id"]) # Se convierte a str y se guarda.
+
+        reminder["Tono"] = tono
+        self.set_message("Recordatorio creado.", "Recordatorio creado.")
+        return resultado
