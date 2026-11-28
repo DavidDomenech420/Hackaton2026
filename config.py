@@ -10,17 +10,17 @@ BRAIN_TOKEN = "hackeps-brain-token-2026"
 
 # Identificador del reloj asignado a este grupo
 # NECESARIO MODIFICAR
-DEVICE_ID = "ratonX"
+DEVICE_ID = "raton12"
 
 # Puerto local donde correra Flask
 # MODIFICAR SOLO EN CASO DE QUE EL PUERTO 5000 ESTE OCUPADO EN LA MAQUINA DONDE CORRE VUESTRO CÓDIGO LOCAL
-LOCAL_PORT = 5000
+LOCAL_PORT = 5050
 
 # URL publica del agente del grupo (la de ngrok terminando en /agent)
 # Cuando cambie ngrok, vuelve a ejecutar /register para actualizar Usuarios.EndpointUrl en brain.
 # NECESARIO MODIFICAR
 # IMPORTANTE!!! no os olvidéis de poner el /agent despues de la url publica, ejemplo: https://5bc6-147-161-191-26.ngrok-free.app/agent
-PUBLIC_ENDPOINT_URL = "<<URL PUBLICA GENERADA POR NGROK>>/agent"
+PUBLIC_ENDPOINT_URL = "https://outgrow-untapped-dose.ngrok-free.dev/agent"
 
 # Si True, intenta registrar automaticamente el agente al arrancar
 # NO TOCAR
