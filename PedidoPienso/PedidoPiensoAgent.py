@@ -1,3 +1,7 @@
+
+from difflib import SequenceMatcher
+from datetime import datetime
+
 class PedidoPiensoAgent:
     AGENT_NAME = "PedidoPienso"
     EXIT_STATES = {"PP_EXIT"}
@@ -71,28 +75,410 @@ class PedidoPiensoAgent:
         self.chatGPTResponse = llm_response
 
     def validateResponse(self):
-        raise NotImplementedError(
-            "Implementa validateResponse para validar datos y estados."
-        )
+        # primer de tot, anem a assegurar-nos de que el JSON que ha retornat el model d'IA és un diccionari i té totes les claus que espero.
+        # si el model s'ha deixat alguna clau o ha retornat Null, el codi no peti.
+        # en Python, hem de cridar a self sempre. És com "this" a Java, però a Python s'expressa explícitament.
+        # dict és com un HashMap de Java. Parelles clau-valor per a representar objectes JSON.
+        if not isinstance(self.chatGPTResponse, dict):
+            self.chatGPTResponse  = self.build_default_state() # el build_default_state() serveix per cridar un altre mètode de la mateixa classe.
+
+        # Per si de cas, posarem el nom del model un altre cop, ja que la IA es pot inventar coses que no volem...
+        self.chatGPTResponse["ModelName"] = self.AGENT_NAME
+
+        # Ara anem a comprovar si ModelParams és un diccionari
+        model_parms = self.chatGPTResponse.get("ModelParms")
+        if not isinstance(model_parms, dict):
+            model_parms = {}
+            self.chatGPTResponse["ModelParms"] = model_parms
+
+        estado = str(model_parms.get("Estado") or "").strip()
+        if estado not in self.VALID_STATES:
+            estado = "PP_CAPTURE"
+        model_parms["Estado"] = estado
+
+        # Per defecte sempre marquem Validado com a "No" fins que ho comprovem nosaltres
+        model_parms["Validado"] = "No"
+
+        # Comprovem que Pedido sigui una llista (ArrayList en Java)
+        pedidos = model_parms.get("Pedido")
+        if not isinstance(pedidos, list):
+            pedidos = []
+            model_parms["Pedido"] = pedidos
+
+        # Assegurem que hi hagi un missatge de text i de veu mínims
+        msg_text = str(self.chatGPTResponse.get("Message_text") or "").strip()
+        msg_voice = str(self.chatGPTResponse.get("Message_voice") or msg_text).strip()
+        self.set_message(msg_text or "¿En que puedo ayudarte con el pedido?", msg_voice)
+
+        # 2. si està en sortida o esperant petició
+        if estado in self.EXIT_STATES or estado == "PP_WAITING_REQUEST":
+            return
+
+        # Si és una consulta informativa opcional
+        if estado in self.INFO_STATES:
+            self.handle_info_state(estado)
+            return
+
+        # 3. VALIDACIÓ DE NEGOCI
+        # Si no hi ha cap comanda encara dins la llista, seguim capturant dades
+        if len(pedidos) == 0:
+            model_parms["Estado"] = "PP_CAPTURE"
+            return
+
+        pedido = pedidos[0]
+        # Si l'element 0 no és un diccionari, el reiniciem
+        if not isinstance(pedido, dict):
+            pedido = self.build_default_pedido()
+            pedidos[0] = pedido
+
+        # Cridem al nostre mètode de validació (Fase 2)
+        es_valido, mensaje_error = self.validatePedido(pedido)
+
+        if not es_valido:
+            # Si falla alguna regla, tornem a captura i avisem l'usuari
+            model_parms["Estado"] = "PP_CAPTURE"
+            model_parms["Validado"] = "No"
+            self.set_message(mensaje_error, mensaje_error)
+            return
+
+        # Si passa el 100% de les regles!
+        model_parms["Validado"] = "Si"
+
+        # Mirem quin era l'estat abans d'aquest missatge
+        estado_previo = self.prevState.get("ModelParms", {}).get("Estado", "")
+
+        # Només passem a PP_CREATE si ABANS ja estàvem a PP_CONFIRM i el LLM ha detectat que l'usuari confirma
+        if estado_previo == "PP_CONFIRM" and estado == "PP_CREATE":
+            model_parms["Estado"] = "PP_CREATE"
+        else:
+            # Si no havia confirmat encara, passem a PP_CONFIRM i fem resum
+            model_parms["Estado"] = "PP_CONFIRM"
+            resumen = self._construir_resumen(pedido)
+            self.set_message(
+                f"{resumen} ¿Confirmas el pedido?",
+                "Revisa el resumen y dime si confirmas el pedido."
+            )
+
+    def _construir_resumen(self, pedido):
+        # Funció auxiliar per muntar un text curtet per a la pantalla del rellotge
+        granja = pedido.get("Granja", "")
+        lote = pedido.get("LoteGranja", "")
+        partes = []
+        for linea in pedido.get("Lineas", []):
+            pienso = linea.get("Pienso", "")
+            for lp in linea.get("LineasPienso", []):
+                kilos = lp.get("Kilos", "")
+                silo = lp.get("Silo", "")
+                partes.append(f"{kilos}kg de {pienso} en silo {silo}")
+        detalle = ", ".join(partes)
+        return f"Granja {granja} (lote {lote}): {detalle}."
 
     def processResponse(self):
-        raise NotImplementedError(
-            "Implementa processResponse para procesar los datos."
-        )
+            model_parms = self.chatGPTResponse.get("ModelParms", {})
+            estado = model_parms.get("Estado")
+            validado = model_parms.get("Validado")
+            pedidos = model_parms.get("Pedido") or []
+            
+            # Salida explicita del agente
+            if estado in self.EXIT_STATES:
+                if not (self.chatGPTResponse.get("Message_text", "").strip()):
+                    self.set_message("Saliendo del assistente de pedido de pienso", "Saliendo")
+                self.end_conversation()
+            
+            # Creacion real del pedido si se ha completado validatePedido
+            if estado == "PP_CREATE":
+                if validado != "Si" or not pedidos:
+                    model_parms["Estado"] = "PP_CAPTURE"
+                    model_parms["Validado"] = "No"
+                    self.set_message(
+                        "El pedido aun no es valido para registrarse. Revisa los datos.",
+                        "El pedido aun no es valido."
+                    )
+                    return
+    
+                pedido = pedidos[0]
+                try:
+                    resultado = self.createPedido(pedido)
+                    pedido_creado = resultado.get("pedido", {})
+                    pedido_id = pedido_creado.get("pedido_id", "")
+                    kilos_totales = pedido_creado.get("kilos_totales", "")
+    
+                    texto_ok = f"Pedido {pedido_id} registrado ({kilos_totales} kg) para granja {pedido['Granja']}."
+                    voz_ok = f"Pedido {pedido_id} creado."
+                    self.set_message(texto_ok, voz_ok)
+    
+                    if self.should_end_conversation_after_create(resultado):
+                        self.end_conversation()
+    
+                except Exception as e:
+                    if self.logger:
+                        self.logger.error(f"Error al crear pedido en Brain: {e}")
+                    # Degradamos a PP_CONFIRM sin marcar éxito si Brain falla
+                    model_parms["Estado"] = "PP_CONFIRM"
+                    self.set_message(
+                        "Hubo un error al guardar el pedido. ¿Quieres que lo intente de nuevo?",
+                        "Error al guardar el pedido. ¿Reintento?"
+                    )
+                return
+            
+            # Para los demas estados no es necesario ejecutar ninguna accion.
+
+    # Funcions addiccionals per a validate_pedido(...):
+
+    # buscar_mejor_coincidencia és per passar de petits errors que tingui la IA als codis que necessita la lògica per a funcionar. Es fa a partir d'una llibreria, anomenada difflib. Així, no ens hem d'instal·lar jellyfish.
+    def _buscar_mejor_coincidencia(self, texto_usuario, candidatos, clave_codigo, clave_nombre):
+        """Helper per fer matching de granja o pinso contra el catàleg oficial."""
+        consulta = str(texto_usuario or "").strip().lower()
+        if not consulta:
+            return None, []
+
+        # 1. Comprovació exacta per codi (ex: "0009" o "CC-31")
+        for item in candidatos:
+            if str(item.get(clave_codigo, "")).strip().lower() == consulta:
+                return item, []
+
+        # 2. Cerca per similitud combinant codi + nom
+        puntuados = []
+        for item in candidatos:
+            cod = str(item.get(clave_codigo, "")).strip()
+            nom = str(item.get(clave_nombre, "")).strip()
+            etiqueta = f"{cod} {nom}".lower()
+            score = SequenceMatcher(None, consulta, etiqueta).ratio()
+            if consulta in etiqueta:
+                score = max(score, 0.85)
+            if score >= 0.55:
+                puntuados.append((score, item))
+
+        puntuados.sort(key=lambda x: x[0], reverse=True)
+
+        if len(puntuados) == 0:
+            return None, []
+        if len(puntuados) > 1 and (puntuados[0][0] - puntuados[1][0]) < 0.12:
+            # Hi ha diversos candidats molt semblants -> demanem aclariment
+            return None, [x[1] for x in puntuados[:3]]
+
+        return puntuados[0][1], []
 
     def validatePedido(self, pedido):
+            # 1. VALIDAR I RESOLRE GRANJA
+            granja_raw = str(pedido.get("Granja") or "").strip() # treu de pedido el que ha escrit la IA al camp granja (granja està dins de pedido.)
+            # si ha retornat None, ho converteix en text buit per a que no peti
+            if not granja_raw: # Un String buit ("") es considera False (isEmpty())
+                return False, "¿Para qué granja quieres hacer el pedido?"
 
-        # TODO participantes:
-        # 1. Validar granja con brain_api["get_farm"](...)
-        # 2. Validar lotes con brain_api["get_farm_lots"](...)
-        # 3. Validar silos con brain_api["get_farm_silos"](...)
-        # 4. Validar programa con brain_api["get_farm_program"](...)
-        # 5. Validar piensos con brain_api["get_piensos"](...)
-        # 6. Validar una sola granja y maximo 27000 kg por pedido
-        raise NotImplementedError(
-            "Implementa validatePedido para validar los datos del pedido."
-        )
-        
+            # es demana tota la llista de granges a la BBDD (Brain)
+            granjas_resp = self.brain_api["get_farms"](vigente_only=False) # cridem a la funció get_farms per a que retorni totes les granges, tant actives com inactives.
+            todas_granjas = granjas_resp.get("farms", []) # com que l'API retorna un JSON, ens quedem només amb la llista de granges.
+
+            # ara hem de buscar quina granja coincideix. A Python, un mètode pot retornar +1 cosa, separada per comes.
+            granja_obj, empates = self._buscar_mejor_coincidencia(
+                granja_raw, todas_granjas, "Granja", "Nombre"
+            )
+            # llista buida és com posar [] en Python.
+            if empates:
+                opciones = ", ".join([f"{g['Granja']} ({g['Nombre']})" for g in empates])
+                return False, f"He encontrado varias granjas parecidas: {opciones}. ¿Cual eliges?"
+            if not granja_obj:
+                return False, f"No encuentro ninguna granja llamada '{granja_raw}'. Dime el codigo o nombre correcto."
+
+            # Comprovar que estigui vigent
+            if granja_obj.get("Vigente") is not True:
+                return False, f"La granja {granja_obj['Granja']} ({granja_obj['Nombre']}) no esta vigente."
+
+            # Guardem el codi oficial normalitzat
+            granja_id = granja_obj["Granja"]
+            pedido["Granja"] = granja_id
+
+            # 2. VALIDAR LOT ACTIU
+            lotes_resp = self.brain_api["get_farm_lots"](granja_id)
+            lotes_activos = [l for l in lotes_resp.get("lots", []) if l.get("Estado") is True]
+
+            if len(lotes_activos) == 0:
+                return False, f"La granja {granja_id} no tiene ningun lote activo."
+            elif len(lotes_activos) == 1:
+                pedido["LoteGranja"] = lotes_activos[0]["Lote"]
+            else:
+                # Si hi ha més d'un lot actiu, l'usuari n'ha d'escollir un
+                lote_actual = str(pedido.get("LoteGranja") or "").strip()
+                codigos_lotes = [l["Lote"] for l in lotes_activos]
+                if lote_actual not in codigos_lotes:
+                    lista_txt = ", ".join(codigos_lotes)
+                    return False, f"La granja tiene varios lotes activos ({lista_txt}). ¿Para cual es el pedido?"
+
+            # 3. VALIDAR SILOS I CAPACITATS + 4. RANG GLOBAL DE QUILOS (5000 - 27000)
+            lineas = pedido.get("Lineas")
+            if not isinstance(lineas, list) or len(lineas) == 0:
+                return False, "¿Que pienso? ¿Cuantos kilos y en que silo quieres pedir?"
+
+            silos_resp = self.brain_api["get_farm_silos"](granja_id)
+            # Creem un mapa {silo_id: capacidad} per consultar-ho ràpid
+            capacidad_silos = {
+                str(s["Silo"]): float(s["Capacidad"]) for s in silos_resp.get("silos", [])
+            }
+
+            kilos_por_silo = {}
+            total_kilos = 0.0
+
+            for linea in lineas:
+                if not str(linea.get("Pienso") or "").strip():
+                    return False, "¿Que tipo de pienso quieres pedir?"
+                lineas_pienso = linea.get("LineasPienso")
+                if not isinstance(lineas_pienso, list) or len(lineas_pienso) == 0:
+                    return False, f"Indica los kilos y el silo para el pienso {linea['Pienso']}."
+
+                for lp in lineas_pienso:
+                    silo_str = str(lp.get("Silo") or "").strip()
+                    # Netegem per si la IA posa "silo 2" en lloc de "2"
+                    silo_id = "".join([c for c in silo_str if c.isdigit()])
+                    if not silo_id or silo_id not in capacidad_silos:
+                        disponibles = ", ".join(capacidad_silos.keys())
+                        return False, f"El silo '{silo_str}' no existe en esta granja. Silos disponibles: {disponibles}."
+
+                    try:
+                        kilos = float(lp.get("Kilos") or 0)
+                    except ValueError:
+                        kilos = 0.0
+
+                    if kilos <= 0:
+                        return False, f"Los kilos para el silo {silo_id} deben ser mayores que 0."
+
+                    lp["Silo"] = silo_id
+                    lp["Kilos"] = kilos
+
+                    kilos_por_silo[silo_id] = kilos_por_silo.get(silo_id, 0.0) + kilos
+                    total_kilos += kilos
+
+                    if kilos_por_silo[silo_id] > capacidad_silos[silo_id]:
+                        cap = int(capacidad_silos[silo_id])
+                        return False, f"El silo {silo_id} tiene capacidad maxima de {cap} kg y estás pidiendo {int(kilos_por_silo[silo_id])} kg."
+
+            if total_kilos < 5000 or total_kilos > 27000:
+                return False, f"El pedido total es de {int(total_kilos)} kg y debe estar entre 5000 y 27000 kg."
+
+            # 5. MATCHING DE PINSOS I PROGRAMA DEL CIRCUIT (MADRES vs ENGORDE)
+            piensos_resp = self.brain_api["get_piensos"]()
+            catalogo_piensos = piensos_resp.get("piensos", [])
+
+            # Sumem quants quilos s'estan demanant de cada codi oficial de pinso
+            kilos_por_pienso = {}
+            for linea in lineas:
+                pienso_raw = str(linea.get("Pienso") or "").strip()
+                pienso_obj, empates_p = self._buscar_mejor_coincidencia(
+                    pienso_raw, catalogo_piensos, "Pienso", "Descripcion"
+                )
+                if empates_p:
+                    opciones = ", ".join([f"{p['Pienso']} ({p['Descripcion']})" for p in empates_p])
+                    return False, f"Hay varios piensos parecidos: {opciones}. ¿Cuál quieres?"
+                if not pienso_obj:
+                    return False, f"No encuentro el pienso '{pienso_raw}' en el catálogo."
+
+                pienso_id = pienso_obj["Pienso"]
+                linea["Pienso"] = pienso_id  # Normalitzem al codi oficial
+
+                suma_linea = sum(float(lp["Kilos"]) for lp in linea["LineasPienso"])
+                kilos_por_pienso[pienso_id] = kilos_por_pienso.get(pienso_id, 0.0) + suma_linea
+
+            # Consultem el programa de la granja
+            program_resp = self.brain_api["get_farm_program"](granja_id)
+            program = program_resp.get("program", {})
+            program_type = str(program.get("program_type") or "").strip().upper()
+            rows = program.get("rows", [])
+
+            if program_type == "MADRES":
+                # Regla MADRES: per cada línia, la parella (Silo, Pienso) ha d'existir al programa
+                permitidos = {(int(r["Silo"]), str(r["Pienso"]).strip()) for r in rows}
+                for linea in lineas:
+                    p_id = linea["Pienso"]
+                    for lp in linea["LineasPienso"]:
+                        s_id = int(lp["Silo"])
+                        if (s_id, p_id) not in permitidos:
+                            return False, f"El pienso {p_id} no está permitido en el silo {s_id} para esta granja de madres."
+
+            elif program_type == "ENGORDE":
+                if not rows:
+                    return False, f"La granja {granja_id} no tiene filas de programa de engorde."
+
+                # Ordenem les etapes de menor a major i busquem l'etapa actual
+                rows_ordenadas = sorted(rows, key=lambda r: int(r["Etapa"]))
+                max_etapa = max(int(r["Etapa"]) for r in rows_ordenadas)
+
+                # Etapa actual = la més alta amb Real > 0 (si totes són 0, etapa 1)
+                etapas_con_consumo = [int(r["Etapa"]) for r in rows_ordenadas if float(r.get("Real") or 0) > 0]
+                etapa_actual = max(etapas_con_consumo) if etapas_con_consumo else 1
+
+                # Creem un mapa d'etapa -> fila del programa i mapa de pienso_id -> info del catàleg
+                fila_por_etapa = {int(r["Etapa"]): r for r in rows_ordenadas}
+                info_catalogo = {p["Pienso"]: p for p in catalogo_piensos}
+
+                # Agrupem els quilos demanats per etapa
+                kilos_por_etapa = {}
+                for p_id, kg in kilos_por_pienso.items():
+                    p_info = info_catalogo.get(p_id, {})
+                    etapa_p = p_info.get("Etapa")
+
+                    # Si Etapa és None, és un pinso de MADRES i no val per ENGORDE
+                    if etapa_p is None:
+                        return False, f"El pienso {p_id} no pertenece al circuito de engorde."
+
+                    etapa_p = int(etapa_p)
+
+                    # Només permetem l'etapa actual o la següent (mai anteriors ni salts de +2)
+                    if etapa_p not in (etapa_actual, etapa_actual + 1):
+                        return False, f"El pienso {p_id} (etapa {etapa_p}) no corresponde a la etapa actual ({etapa_actual})."
+
+                    # Regla obligatòria: a l'última etapa NO es permet pinso medicat
+                    if etapa_p == max_etapa and p_info.get("Medicado") is True:
+                        return False, f"El pienso {p_id} es medicado y no está permitido en la última etapa ({max_etapa})."
+
+                    # Comprovem que el pinso sigui el que toca al programa d'aquesta granja per aquella etapa
+                    fila_prog = fila_por_etapa.get(etapa_p)
+                    if not fila_prog or str(fila_prog.get("Pienso")).strip() != p_id:
+                        return False, f"El pienso {p_id} no está disponible en la granja-etapa actual."
+
+                    kilos_por_etapa[etapa_p] = kilos_por_etapa.get(etapa_p, 0.0) + kg
+
+                # Validem límits de mínim per passar d'etapa i màxim permès
+                fila_act = fila_por_etapa[etapa_actual]
+                prevista_act = float(fila_act["Prevista"])
+                real_act = float(fila_act["Real"])
+                desvio_inf_act = float(fila_act["DesvioInf"])
+                desvio_sup_act = float(fila_act["Desvio"])
+
+                min_pasar = prevista_act * (1.0 - desvio_inf_act / 100.0)
+                max_act = prevista_act * (1.0 + desvio_sup_act / 100.0)
+                proyectado_act = real_act + kilos_por_etapa.get(etapa_actual, 0.0)
+
+                # 1. No superar el màxim de l'etapa actual
+                if proyectado_act > max_act:
+                    disponible = max(0, int(max_act - real_act))
+                    return False, f"Superas el máximo permitido para la etapa {etapa_actual}. Solo quedan {disponible} kg disponibles."
+
+                # 2. Si demana pinso de l'etapa següent, ha d'haver arribat al mínim de l'actual
+                if (etapa_actual + 1) in kilos_por_etapa:
+                    if proyectado_act < min_pasar:
+                        faltan = int(min_pasar - proyectado_act)
+                        return False, f"Para pedir pienso de la etapa {etapa_actual + 1}, aún faltan {faltan} kg de la etapa {etapa_actual}."
+
+                    # Comprovem també que no superi el màxim de l'etapa següent
+                    fila_sig = fila_por_etapa[etapa_actual + 1]
+                    prevista_sig = float(fila_sig["Prevista"])
+                    real_sig = float(fila_sig["Real"])
+                    desvio_sup_sig = float(fila_sig["Desvio"])
+                    max_sig = prevista_sig * (1.0 + desvio_sup_sig / 100.0)
+
+                    if (real_sig + kilos_por_etapa[etapa_actual + 1]) > max_sig:
+                        disponible_sig = max(0, int(max_sig - real_sig))
+                        return False, f"Superas el máximo permitido en la etapa {etapa_actual + 1} (máximo disponible: {disponible_sig} kg)."
+            else:
+                return False, f"Tipo de circuito de granja desconocido: {program_type}."
+
+            # 6. DATA DE LA COMANDA (per defecte avui en format YYYYMMDD si ve buida)
+            fecha = str(pedido.get("FechaPedido") or "").strip()
+            if not fecha:
+                pedido["FechaPedido"] = datetime.now().strftime("%Y%m%d")
+
+            # Si ha passat totes les comprovacions, la comanda és 100% vàlida!
+            return True, ""
 
     def handle_info_state(self, estado):
         model_parms = self.chatGPTResponse["ModelParms"]
@@ -113,15 +499,33 @@ class PedidoPiensoAgent:
         # TODO participantes:
         # 1. Convertir el pedido a la estructura lines esperada por brain
         # 2. Llamar a brain_api["create_pedido"](...)
-        raise NotImplementedError(
-            "Implementa createPedido() para crear el pedido real en brain."
+        lines = []
+        for linea in pedido.get("Lineas", []):
+            pienso = str(linea.get("Pienso", "")).strip()
+            for lineaPienso in linea.get("LineasPienso", []):
+                lines.append({
+                    "pienso": pienso,
+                    "kilos": float(lineaPienso["Kilos"]),
+                    "silo": str(lineaPienso["Silo"])
+                })
+        
+        fecha = str(pedido.get("FechaPedido", "")).strip()
+        if not fecha:
+            fecha = datetime.now().strftime("%Y%m%d")
+        
+        return self.brain_api["create_pedido"](
+            granja=str(pedido["Granja"]).strip(),
+            fecha_pedido=fecha,
+            lote_granja=str(pedido["LoteGranja"]).strip(),
+            lines=lines,
+            observaciones=str(pedido.get("Observaciones", "")).strip()
         )
 
     def should_end_conversation_after_create(self, created_result):
         # TODO participantes:
         # Devuelve True si quieres cerrar el agente al crear pedido.
         # Devuelve False si quieres seguir dentro del agente.
-        return False
+        return True
 
 
     def set_message(self, message_text, message_voice=None):
