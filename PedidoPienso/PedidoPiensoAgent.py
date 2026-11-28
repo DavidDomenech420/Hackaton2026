@@ -767,19 +767,6 @@ class PedidoPiensoAgent:
 
         return pedidos_divididos, ""
 
-    def handle_info_state(self, estado):
-        model_parms = self.chatGPTResponse["ModelParms"]
-        model_parms["Validado"] = "No"
-        model_parms["Estado"] = "PP_CAPTURE"
-
-        # TODO participantes:
-        # Implementar aqui las consultas informativas opcionales:
-        # - PP_INFO_FARMS
-        # -      # - PP_INFO_PEDIDO
-        self.set_message(
-            f"Consulta informativa {estado} no implementada todavia."
-        )
-
     def createPedido(self, pedido):
         # TODO participantes:
         # 1. Convertir el pedido a la estructura lines esperada por brain
