@@ -71,14 +71,12 @@ class PedidoPiensoAgent:
         self.chatGPTResponse = llm_response
 
     def validateResponse(self):
-        raise NotImplementedError(
-            "Implementa validateResponse para validar datos y estados."
-        )
+        pass
 
     def processResponse(self):
-        raise NotImplementedError(
-            "Implementa processResponse para procesar los datos."
-        )
+        pass
+        
+        
 
     def validatePedido(self, pedido):
 
