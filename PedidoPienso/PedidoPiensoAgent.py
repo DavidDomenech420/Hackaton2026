@@ -1,3 +1,6 @@
+import datetime
+
+
 class PedidoPiensoAgent:
     AGENT_NAME = "PedidoPienso"
     EXIT_STATES = {"PP_EXIT"}
@@ -72,10 +75,56 @@ class PedidoPiensoAgent:
 
     def validateResponse(self):
         pass
-
+    
     def processResponse(self):
-        pass
+        model_parms = self.chatGPTResponse.get("ModelParms", {})
+        estado = model_parms.get("Estado")
+        validado = model_parms.get("Validado")
+        pedidos = model_parms.get("Pedido") or []
         
+        # Salida explicita del agente
+        if estado in self.EXIT_STATES:
+            if not (self.chatGPTResponse.get("Message_text", "").strip()):
+                self.set_message("Saliendo del assistente de pedido de pienso", "Saliendo")
+            self.end_conversation()
+        
+        # Creacion real del pedido si se ha completado validatePedido
+        if estado == "PP_CREATE":
+            if validado != "Si" or not pedidos:
+                model_parms["Estado"] = "PP_CAPTURE"
+                model_parms["Validado"] = "No"
+                self.set_message(
+                    "El pedido aun no es valido para registrarse. Revisa los datos.",
+                    "El pedido aun no es valido."
+                )
+                return
+
+            pedido = pedidos[0]
+            try:
+                resultado = self.createPedido(pedido)
+                pedido_creado = resultado.get("pedido", {})
+                pedido_id = pedido_creado.get("pedido_id", "")
+                kilos_totales = pedido_creado.get("kilos_totales", "")
+
+                texto_ok = f"Pedido {pedido_id} registrado ({kilos_totales} kg) para granja {pedido['Granja']}."
+                voz_ok = f"Pedido {pedido_id} creado."
+                self.set_message(texto_ok, voz_ok)
+
+                if self.should_end_conversation_after_create(resultado):
+                    self.end_conversation()
+
+            except Exception as e:
+                if self.logger:
+                    self.logger.error(f"Error al crear pedido en Brain: {e}")
+                # Degradamos a PP_CONFIRM sin marcar éxito si Brain falla
+                model_parms["Estado"] = "PP_CONFIRM"
+                self.set_message(
+                    "Hubo un error al guardar el pedido. ¿Quieres que lo intente de nuevo?",
+                    "Error al guardar el pedido. ¿Reintento?"
+                )
+            return
+        
+        # Para los demas estados no es necesario ejecutar ninguna accion.
         
 
     def validatePedido(self, pedido):
@@ -111,15 +160,33 @@ class PedidoPiensoAgent:
         # TODO participantes:
         # 1. Convertir el pedido a la estructura lines esperada por brain
         # 2. Llamar a brain_api["create_pedido"](...)
-        raise NotImplementedError(
-            "Implementa createPedido() para crear el pedido real en brain."
+        lines = []
+        for linea in pedido.get("Lineas", []):
+            pienso = str(linea.get("Pienso", "")).strip()
+            for lineaPienso in linea.get("LineasPienso", []):
+                lines.append({
+                    "pienso": pienso,
+                    "kilos": float(lineaPienso["Kilos"]),
+                    "silo": str(lineaPienso["Silo"])
+                })
+        
+        fecha = str(pedido.get("FechaPedido", "")).strip()
+        if not fecha:
+            fecha = datetime.now().strftime("%Y%m%d")
+        
+        return self.brain_api["create_pedido"](
+            granja=str(pedido["Granja"]).strip(),
+            fecha_pedido=fecha,
+            lote_granja=str(pedido["LoteGranja"]).strip(),
+            lines=lines,
+            observaciones=str(pedido.get("Observaciones", "")).strip()
         )
 
     def should_end_conversation_after_create(self, created_result):
         # TODO participantes:
         # Devuelve True si quieres cerrar el agente al crear pedido.
         # Devuelve False si quieres seguir dentro del agente.
-        return False
+        return True
 
 
     def set_message(self, message_text, message_voice=None):
