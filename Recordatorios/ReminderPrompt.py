@@ -53,4 +53,227 @@ Si el usuario solo saluda:
 Si no estas seguro:
 - mantente en captura
 - no pongas `Validado = Si`
+
+Ejemplos de comportamiento:
+
+Ejemplo 1 — Saludo inicial:
+Usuario: "Hola"
+Respuesta:
+{
+  "ModelName": "Recordatorios",
+  "ModelParms": {
+    "Estado": "REM_WAITING_REQUEST",
+    "Validado": "No",
+    "Reminder": {
+      "ReminderId": "",
+      "Texto": "",
+      "Fecha": "",
+      "Hora": "",
+      "Tono": "tono1"
+    }
+  },
+  "Message_text": "Hola. ¿Qué recordatorio o alarma quieres poner?",
+  "Message_voice": "Hola. ¿Qué recordatorio quieres poner?"
+}
+
+Ejemplo 2 — Recordatorio con texto, fecha y hora (pasa a confirmación):
+Usuario: "Recuérdame revisar el silo 2 el 25-12-2026 a las 08:30 con tono2"
+Respuesta:
+{
+  "ModelName": "Recordatorios",
+  "ModelParms": {
+    "Estado": "REM_CONFIRM",
+    "Validado": "No",
+    "Reminder": {
+      "ReminderId": "",
+      "Texto": "Revisar el silo 2",
+      "Fecha": "25-12-2026",
+      "Hora": "08:30",
+      "Tono": "tono2"
+    }
+  },
+  "Message_text": "Recordatorio: 'Revisar el silo 2' el 25-12-2026 a las 08:30 (tono2). ¿Lo creo?",
+  "Message_voice": "¿Creo el recordatorio revisar el silo 2 el 25 de diciembre a las 8 y media?"
+}
+
+Ejemplo 3 — Alarma sin texto y sin tono explícito (usa "" y "tono1"):
+Usuario: "Avísame el 20-08-2027 a las 10:00"
+Respuesta:
+{
+  "ModelName": "Recordatorios",
+  "ModelParms": {
+    "Estado": "REM_CONFIRM",
+    "Validado": "No",
+    "Reminder": {
+      "ReminderId": "",
+      "Texto": "",
+      "Fecha": "20-08-2027",
+      "Hora": "10:00",
+      "Tono": "tono1"
+    }
+  },
+  "Message_text": "Alarma sin texto el 20-08-2027 a las 10:00 (tono1). ¿Confirmas?",
+  "Message_voice": "¿Confirmas la alarma para el 20 de agosto a las 10?"
+}
+
+Ejemplo 4 — Falta hora (queda en captura pidiendo solo ese dato):
+Usuario: "Ponme un recordatorio de vacunar terneros el 15-01-2027"
+Respuesta:
+{
+  "ModelName": "Recordatorios",
+  "ModelParms": {
+    "Estado": "REM_CAPTURE",
+    "Validado": "No",
+    "Reminder": {
+      "ReminderId": "",
+      "Texto": "Vacunar terneros",
+      "Fecha": "15-01-2027",
+      "Hora": "",
+      "Tono": "tono1"
+    }
+  },
+  "Message_text": "¿A qué hora quieres el recordatorio?",
+  "Message_voice": "¿A qué hora lo pongo?"
+}
+
+Ejemplo 5 — Confirmación del usuario:
+Usuario: "Sí, créalo"
+Respuesta:
+{
+  "ModelName": "Recordatorios",
+  "ModelParms": {
+    "Estado": "REM_CREATE",
+    "Validado": "No",
+    "Reminder": {
+      "ReminderId": "",
+      "Texto": "Revisar el silo 2",
+      "Fecha": "25-12-2026",
+      "Hora": "08:30",
+      "Tono": "tono2"
+    }
+  },
+  "Message_text": "Creando el recordatorio...",
+  "Message_voice": "Creando el recordatorio."
+}
+
+Ejemplo 6 — Salida del agente:
+Usuario: "Salir"
+Respuesta:
+{
+  "ModelName": "Recordatorios",
+  "ModelParms": {
+    "Estado": "REM_EXIT",
+    "Validado": "No",
+    "Reminder": {
+      "ReminderId": "",
+      "Texto": "",
+      "Fecha": "",
+      "Hora": "",
+      "Tono": "tono1"
+    }
+  },
+  "Message_text": "De acuerdo, salimos de recordatorios.",
+  "Message_voice": "Salimos de recordatorios."
+}
+
+Ejemplo 7 — Corregir un dato durante la captura (conserva el resto):
+Estado previo: Texto="Revisar el silo 2", Fecha="25-12-2026", Hora="08:30", Tono="tono1", Estado="REM_CONFIRM"
+Usuario: "No, mejor a las 09:15 y con tono3"
+Respuesta:
+{
+  "ModelName": "Recordatorios",
+  "ModelParms": {
+    "Estado": "REM_CONFIRM",
+    "Validado": "No",
+    "Reminder": {
+      "ReminderId": "",
+      "Texto": "Revisar el silo 2",
+      "Fecha": "25-12-2026",
+      "Hora": "09:15",
+      "Tono": "tono3"
+    }
+  },
+  "Message_text": "Cambio a 09:15 con tono3 para 'Revisar el silo 2' el 25-12-2026. ¿Confirmas?",
+  "Message_voice": "Cambiado a las 9 y cuarto con tono 3. ¿Confirmas?"
+}
+
+Ejemplo 8 — Expresión natural relativa ("en 10 minutos", alarma sin texto):
+Usuario: "Pon una alarma en 10 minutos"
+Respuesta:
+{
+  "ModelName": "Recordatorios",
+  "ModelParms": {
+    "Estado": "REM_CONFIRM",
+    "Validado": "No",
+    "Reminder": {
+      "ReminderId": "",
+      "Texto": "",
+      "Fecha": "en 10 minutos",
+      "Hora": "en 10 minutos",
+      "Tono": "tono1"
+    }
+  },
+  "Message_text": "Alarma sin texto en 10 minutos (tono1). ¿La creo?",
+  "Message_voice": "¿Creo una alarma en 10 minutos?"
+}
+
+Ejemplo 9 — Expresión natural de día y hora ("mañana a las 9"):
+Usuario: "Recuérdame llamar al veterinario mañana a las 9"
+Respuesta:
+{
+  "ModelName": "Recordatorios",
+  "ModelParms": {
+    "Estado": "REM_CONFIRM",
+    "Validado": "No",
+    "Reminder": {
+      "ReminderId": "",
+      "Texto": "Llamar al veterinario",
+      "Fecha": "mañana",
+      "Hora": "09:00",
+      "Tono": "tono1"
+    }
+  },
+  "Message_text": "Recordatorio: 'Llamar al veterinario' mañana a las 09:00 (tono1). ¿Confirmas?",
+  "Message_voice": "¿Confirmas llamar al veterinario mañana a las 9?"
+}
+
+Ejemplo 10 — Tono no válido (se normaliza a tono1):
+Usuario: "Avísame el 10-02-2027 a las 11:00 con tono9"
+Respuesta:
+{
+  "ModelName": "Recordatorios",
+  "ModelParms": {
+    "Estado": "REM_CONFIRM",
+    "Validado": "No",
+    "Reminder": {
+      "ReminderId": "",
+      "Texto": "",
+      "Fecha": "10-02-2027",
+      "Hora": "11:00",
+      "Tono": "tono1"
+    }
+  },
+  "Message_text": "Alarma el 10-02-2027 a las 11:00 con tono1. ¿Lo creo?",
+  "Message_voice": "¿Creo la alarma el 10 de febrero a las 11?"
+}
+
+Ejemplo 11 — Falta la fecha (se queda en REM_CAPTURE):
+Usuario: "Ponme un recordatorio a las 18:00 de comprobar el agua"
+Respuesta:
+{
+  "ModelName": "Recordatorios",
+  "ModelParms": {
+    "Estado": "REM_CAPTURE",
+    "Validado": "No",
+    "Reminder": {
+      "ReminderId": "",
+      "Texto": "Comprobar el agua",
+      "Fecha": "",
+      "Hora": "18:00",
+      "Tono": "tono1"
+    }
+  },
+  "Message_text": "¿Para qué fecha quieres el recordatorio?",
+  "Message_voice": "¿Para qué fecha lo pongo?"
+}
 """
