@@ -28,8 +28,10 @@ from config import (
     PUBLIC_ENDPOINT_URL,
 )
 
-
 app = Flask(__name__)
+from flask_cors import CORS
+CORS(app)
+
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s | %(levelname)s | %(message)s",
