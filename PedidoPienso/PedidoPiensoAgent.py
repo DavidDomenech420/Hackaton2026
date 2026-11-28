@@ -1,6 +1,8 @@
-
+import calendar
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo  # Estàndard a Python 3.9+ per a zones horàries (Europe/Madrid)
 from difflib import SequenceMatcher
-from datetime import datetime
+
 
 class PedidoPiensoAgent:
     AGENT_NAME = "PedidoPienso"
@@ -227,7 +229,7 @@ class PedidoPiensoAgent:
 
     # buscar_mejor_coincidencia és per passar de petits errors que tingui la IA als codis que necessita la lògica per a funcionar. Es fa a partir d'una llibreria, anomenada difflib. Així, no ens hem d'instal·lar jellyfish.
     def _buscar_mejor_coincidencia(self, texto_usuario, candidatos, clave_codigo, clave_nombre):
-        """Helper per fer matching de granja o pinso contra el catàleg oficial."""
+        """Helper para hacer matching de granja o pienso contra el catalogo oficial."""
         consulta = str(texto_usuario or "").strip().lower()
         if not consulta:
             return None, []
@@ -264,7 +266,7 @@ class PedidoPiensoAgent:
             granja_raw = str(pedido.get("Granja") or "").strip() # treu de pedido el que ha escrit la IA al camp granja (granja està dins de pedido.)
             # si ha retornat None, ho converteix en text buit per a que no peti
             if not granja_raw: # Un String buit ("") es considera False (isEmpty())
-                return False, "¿Para qué granja quieres hacer el pedido?"
+                return False, "¿Para que granja quieres hacer el pedido?"
 
             # es demana tota la llista de granges a la BBDD (Brain)
             granjas_resp = self.brain_api["get_farms"](vigente_only=False) # cridem a la funció get_farms per a que retorni totes les granges, tant actives com inactives.
@@ -350,7 +352,7 @@ class PedidoPiensoAgent:
 
                     if kilos_por_silo[silo_id] > capacidad_silos[silo_id]:
                         cap = int(capacidad_silos[silo_id])
-                        return False, f"El silo {silo_id} tiene capacidad maxima de {cap} kg y estás pidiendo {int(kilos_por_silo[silo_id])} kg."
+                        return False, f"El silo {silo_id} tiene capacidad maxima de {cap} kg y estas pidiendo {int(kilos_por_silo[silo_id])} kg."
 
             if total_kilos < 5000 or total_kilos > 27000:
                 return False, f"El pedido total es de {int(total_kilos)} kg y debe estar entre 5000 y 27000 kg."
@@ -368,9 +370,9 @@ class PedidoPiensoAgent:
                 )
                 if empates_p:
                     opciones = ", ".join([f"{p['Pienso']} ({p['Descripcion']})" for p in empates_p])
-                    return False, f"Hay varios piensos parecidos: {opciones}. ¿Cuál quieres?"
+                    return False, f"Hay varios piensos parecidos: {opciones}. ¿Cual quieres?"
                 if not pienso_obj:
-                    return False, f"No encuentro el pienso '{pienso_raw}' en el catálogo."
+                    return False, f"No encuentro el pienso '{pienso_raw}' en el catalogo."
 
                 pienso_id = pienso_obj["Pienso"]
                 linea["Pienso"] = pienso_id  # Normalitzem al codi oficial
@@ -392,7 +394,7 @@ class PedidoPiensoAgent:
                     for lp in linea["LineasPienso"]:
                         s_id = int(lp["Silo"])
                         if (s_id, p_id) not in permitidos:
-                            return False, f"El pienso {p_id} no está permitido en el silo {s_id} para esta granja de madres."
+                            return False, f"El pienso {p_id} no esta permitido en el silo {s_id} para esta granja de madres."
 
             elif program_type == "ENGORDE":
                 if not rows:
@@ -428,12 +430,12 @@ class PedidoPiensoAgent:
 
                     # Regla obligatòria: a l'última etapa NO es permet pinso medicat
                     if etapa_p == max_etapa and p_info.get("Medicado") is True:
-                        return False, f"El pienso {p_id} es medicado y no está permitido en la última etapa ({max_etapa})."
+                        return False, f"El pienso {p_id} es medicado y no esta permitido en la ultima etapa ({max_etapa})."
 
                     # Comprovem que el pinso sigui el que toca al programa d'aquesta granja per aquella etapa
                     fila_prog = fila_por_etapa.get(etapa_p)
                     if not fila_prog or str(fila_prog.get("Pienso")).strip() != p_id:
-                        return False, f"El pienso {p_id} no está disponible en la granja-etapa actual."
+                        return False, f"El pienso {p_id} no esta disponible en la granja-etapa actual."
 
                     kilos_por_etapa[etapa_p] = kilos_por_etapa.get(etapa_p, 0.0) + kg
 
@@ -451,13 +453,13 @@ class PedidoPiensoAgent:
                 # 1. No superar el màxim de l'etapa actual
                 if proyectado_act > max_act:
                     disponible = max(0, int(max_act - real_act))
-                    return False, f"Superas el máximo permitido para la etapa {etapa_actual}. Solo quedan {disponible} kg disponibles."
+                    return False, f"Superas el maximo permitido para la etapa {etapa_actual}. Solo quedan {disponible} kg disponibles."
 
                 # 2. Si demana pinso de l'etapa següent, ha d'haver arribat al mínim de l'actual
                 if (etapa_actual + 1) in kilos_por_etapa:
                     if proyectado_act < min_pasar:
                         faltan = int(min_pasar - proyectado_act)
-                        return False, f"Para pedir pienso de la etapa {etapa_actual + 1}, aún faltan {faltan} kg de la etapa {etapa_actual}."
+                        return False, f"Para pedir pienso de la etapa {etapa_actual + 1}, aun faltan {faltan} kg de la etapa {etapa_actual}."
 
                     # Comprovem també que no superi el màxim de l'etapa següent
                     fila_sig = fila_por_etapa[etapa_actual + 1]
@@ -468,7 +470,7 @@ class PedidoPiensoAgent:
 
                     if (real_sig + kilos_por_etapa[etapa_actual + 1]) > max_sig:
                         disponible_sig = max(0, int(max_sig - real_sig))
-                        return False, f"Superas el máximo permitido en la etapa {etapa_actual + 1} (máximo disponible: {disponible_sig} kg)."
+                        return False, f"Superas el maximo permitido en la etapa {etapa_actual + 1} (maximo disponible: {disponible_sig} kg)."
             else:
                 return False, f"Tipo de circuito de granja desconocido: {program_type}."
 
@@ -480,6 +482,291 @@ class PedidoPiensoAgent:
             # Si ha passat totes les comprovacions, la comanda és 100% vàlida!
             return True, ""
 
+    # OPCIONAL 6: CÀLCUL DE DATA D'ENTREGA (TALL A LES 13:00 HORA D'ESPANYA)
+    def _calcular_fecha_entrega(self, fecha_usuario_str):
+        """
+        Calcula FechaPedido en format YYYYMMDD segons les regles opcionals:
+        - Hora de tall: 13:00 (Europe/Madrid).
+        - Si no hi ha data: +1 dia (<13:00) o +2 dies (>=13:00), evitant cap de setmana.
+        - Divendres: <13:00 -> dilluns; >=13:00 -> dimarts.
+        - Si l'usuari indica data o 'dia X': es respecta si es laborable; si es cap de setmana,
+          passa a dilluns (<13:00) o dimarts (>=13:00).
+        """
+        ahora_es = datetime.now(ZoneInfo("Europe/Madrid"))
+        es_antes_corte = ahora_es.hour < 13
+        hoy = ahora_es.date()
+
+        raw = str(fecha_usuario_str or "").strip().lower()
+        fecha_objetivo = None
+
+        if raw:
+            # Cas A: Format YYYYMMDD o YYYY-MM-DD / DD/MM/YYYY
+            solo_digitos = "".join([c for c in raw if c.isdigit()])
+            if len(solo_digitos) == 8:
+                try:
+                    fecha_objetivo = datetime.strptime(solo_digitos, "%Y%m%d").date()
+                except ValueError:
+                    fecha_objetivo = None
+            # Cas B: Expressió tipus "dia 25" o "25"
+            elif 1 <= len(solo_digitos) <= 2:
+                dia_num = int(solo_digitos)
+                anio, mes = hoy.year, hoy.month
+                ultimo_dia_mes = calendar.monthrange(anio, mes)[1]
+                if 1 <= dia_num <= ultimo_dia_mes:
+                    candidata = hoy.replace(day=dia_num)
+                    # Si el dia ja ha passat aquest mes, passem al mes següent
+                    if candidata < hoy:
+                        if mes == 12:
+                            anio += 1
+                            mes = 1
+                        else:
+                            mes += 1
+                        ultimo_dia_mes = calendar.monthrange(anio, mes)[1]
+                        dia_num = min(dia_num, ultimo_dia_mes)
+                        candidata = hoy.replace(year=anio, month=mes, day=dia_num)
+                    fecha_objetivo = candidata
+
+        # Si l'usuari ha donat una data concreta vàlida
+        if fecha_objetivo is not None:
+            # weekday(): 0=Dilluns ... 4=Divendres, 5=Dissabte, 6=Diumenge
+            if fecha_objetivo.weekday() in (5, 6):
+                dias_hasta_lunes = 7 - fecha_objetivo.weekday()
+                fecha_objetivo += timedelta(days=dias_hasta_lunes)
+                if not es_antes_corte:
+                    fecha_objetivo += timedelta(days=1)  # Dimarts si és >= 13:00
+            return fecha_objetivo.strftime("%Y%m%d")
+
+        # Si no ha donat data (càlcul automàtic per defecte)
+        if hoy.weekday() == 4:  # Excepció del divendres
+            fecha_objetivo = hoy + timedelta(days=3 if es_antes_corte else 4)
+        else:
+            salto = 1 if es_antes_corte else 2
+            fecha_objetivo = hoy + timedelta(days=salto)
+            # Si cau en dissabte (5) o diumenge (6), movem al següent dia laborable
+            while fecha_objetivo.weekday() in (5, 6):
+                fecha_objetivo += timedelta(days=1)
+
+        return fecha_objetivo.strftime("%Y%m%d")
+
+    # OPCIONAL 1: CONSULTES INFORMATIVES (PP_INFO_*)
+    def handle_info_state(self, estado):
+        model_parms = self.chatGPTResponse["ModelParms"]
+        model_parms["Validado"] = "No"
+        # Tornem l'estat a captura perquè la conversa segueixi fluida
+        model_parms["Estado"] = "PP_CAPTURE"
+
+        pedidos = model_parms.get("Pedido") or []
+        pedido_actual = pedidos[0] if (isinstance(pedidos, list) and len(pedidos) > 0) else {}
+        granja_raw = str(pedido_actual.get("Granja") or "").strip()
+
+        if estado == "PP_INFO_FARMS":
+            farms = self.brain_api["get_farms"](vigente_only=True).get("farms", [])
+            if not farms:
+                self.set_message("No hay granjas vigentes disponibles.", "No hay granjas disponibles.")
+                return
+            # Mostrem les primeres 6 per no saturar la pantalla del rellotge
+            lista = ", ".join([f"{f['Granja']} ({f['Nombre']})" for f in farms[:6]])
+            extra = f" y {len(farms) - 6} mas" if len(farms) > 6 else ""
+            self.set_message(
+                f"Granjas disponibles: {lista}{extra}.",
+                f"Tienes {len(farms)} granjas disponibles. Dime cual quieres."
+            )
+            return
+
+        if estado == "PP_INFO_PEDIDO":
+            if not granja_raw and not pedido_actual.get("Lineas"):
+                self.set_message("Aun no has iniciado ningun pedido.", "No hay ningun pedido en curso.")
+                return
+            resumen = self._construir_resumen(pedido_actual)
+            self.set_message(f"Pedido actual: {resumen}", "Este es el estado de tu pedido.")
+            return
+
+        # Per a PP_INFO_SILOS i PP_INFO_PROGRAM necessitem tenir una granja identificada
+        if not granja_raw:
+            self.set_message("Indicame primero de que granja quieres consultar la informacion.", "Dime primero la granja.")
+            return
+
+        todas_granjas = self.brain_api["get_farms"](vigente_only=False).get("farms", [])
+        granja_obj, _ = self._buscar_mejor_coincidencia(granja_raw, todas_granjas, "Granja", "Nombre")
+        if not granja_obj:
+            self.set_message(f"No encuentro la granja '{granja_raw}'.", "No encuentro esa granja.")
+            return
+
+        g_id = granja_obj["Granja"]
+        pedido_actual["Granja"] = g_id
+
+        if estado == "PP_INFO_SILOS":
+            silos = self.brain_api["get_farm_silos"](g_id).get("silos", [])
+            txt_silos = ", ".join([f"Silo {s['Silo']} ({int(s['Capacidad'])} kg)" for s in silos])
+            self.set_message(
+                f"Silos de granja {g_id}: {txt_silos}.",
+                f"La granja {g_id} tiene {len(silos)} silos disponibles."
+            )
+        elif estado == "PP_INFO_PROGRAM":
+            prog = self.brain_api["get_farm_program"](g_id).get("program", {})
+            p_type = prog.get("program_type", "")
+            rows = prog.get("rows", [])
+            if p_type == "MADRES":
+                txt = ", ".join([f"Silo {r['Silo']}: {r['Pienso']}" for r in rows])
+                self.set_message(f"Programa MADRES ({g_id}): {txt}.", "Este es el programa de madres.")
+            else:
+                etapa_act, fila_act, _ = self._obtener_etapa_actual_engorde(rows)
+                pendiente = max(0, int(float(fila_act["Prevista"]) - float(fila_act["Real"])))
+                self.set_message(
+                    f"Granja {g_id} (ENGORDE): Etapa {etapa_act}, pienso {fila_act['Pienso']}, pendiente {pendiente} kg.",
+                    f"Etapa {etapa_act}, pienso {fila_act['Pienso']}, faltan {pendiente} kilos."
+                )
+
+    # OPCIONAL 5: MISSATGE INFORMATIU DE LA GRANJA DESPRÉS DE VALIDAR-LA
+    def _generar_info_etapa_granja(self, granja_id):
+        """Retorna un text breu amb l'etapa actual, pinso principal i pendent (Prevista - Real)."""
+        try:
+            prog = self.brain_api["get_farm_program"](granja_id).get("program", {})
+            if str(prog.get("program_type") or "").upper() != "ENGORDE":
+                return ""
+            rows = prog.get("rows", [])
+            if not rows:
+                return ""
+            etapa_act, fila_act, _ = self._obtener_etapa_actual_engorde(rows)
+            pendiente = max(0, int(float(fila_act["Prevista"]) - float(fila_act["Real"])))
+            return f"Granja {granja_id}: etapa {etapa_act}, pienso principal {fila_act['Pienso']} (pendiente: {pendiente} kg)."
+        except Exception:
+            return ""
+
+    def _obtener_etapa_actual_engorde(self, rows):
+        """Helper reutilitzable per calcular l'etapa actual d'una granja d'ENGORDE."""
+        rows_ordenadas = sorted(rows, key=lambda r: int(r["Etapa"]))
+        max_etapa = max(int(r["Etapa"]) for r in rows_ordenadas)
+        etapas_con_consumo = [int(r["Etapa"]) for r in rows_ordenadas if float(r.get("Real") or 0) > 0]
+        etapa_actual = max(etapas_con_consumo) if etapas_con_consumo else 1
+        fila_por_etapa = {int(r["Etapa"]): r for r in rows_ordenadas}
+        return etapa_actual, fila_por_etapa[etapa_actual], max_etapa
+
+    # OPCIONAL 4: VALIDACIÓ DE PINSOS SECUNDARIS EN ENGORDE (DINS DE validatePedido)
+
+    # Dins de validatePedido(), a la branca elif program_type == "ENGORDE":
+    # Substituïm la comprovació estricta de pinso únic per aquesta lògica que admet secundaris:
+    def _validar_pienso_engorde_con_secundarios(self, p_id, kg, p_info, etapa_actual, max_etapa, fila_por_etapa):
+        etapa_p = p_info.get("Etapa")
+        if etapa_p is None:
+            return False, f"El pienso {p_id} es de madres y no vale para engorde."
+
+        etapa_p = int(etapa_p)
+        if etapa_p not in (etapa_actual, etapa_actual + 1):
+            return False, f"El pienso {p_id} (etapa {etapa_p}) no corresponde a la etapa actual ({etapa_actual})."
+
+        if etapa_p == max_etapa and p_info.get("Medicado") is True:
+            return False, f"El pienso {p_id} es medicado y no esta permitido en la ultima etapa ({max_etapa})."
+
+        fila_prog = fila_por_etapa.get(etapa_p)
+        if not fila_prog:
+            return False, f"No hay programa definido para la etapa {etapa_p}."
+
+        es_principal = p_info.get("Principal") is True
+        if es_principal:
+            # Si és principal, ha de coincidir exactament amb el del programa de la granja
+            if str(fila_prog.get("Pienso")).strip() != p_id:
+                return False, f"El pienso {p_id} no esta disponible en la granja-etapa actual."
+        else:
+            # OPCIONAL 4: Pienso secundari d'ENGORDE -> validar contra el pendent (Prevista - Real)
+            pendiente = float(fila_prog["Prevista"]) - float(fila_prog["Real"])
+            if kg > pendiente:
+                return False, f"El pienso secundario {p_id} supera el pendiente de la etapa {etapa_p} ({max(0, int(pendiente))} kg)."
+
+        return True, ""
+
+    # OPCIONAL 2: DIVISIÓ AUTOMÀTICA DE COMANDES GRANS (> 27.000 KG)
+
+    def _dividir_en_pedidos_validos(self, pedido):
+        """
+        Si total_kilos > 27000, divide las lineas en trozos de entre 5000 y 27000 kg.
+        Retorna (lista_pedidos, error_msg). Si error_msg != "", no se puede dividir validamente.
+        """
+        MAX_KG = 27000.0
+        MIN_KG = 5000.0
+
+        # Aplanem totes les sublínies (pienso, silo, kilos) per repartir-les en paquets
+        items = []
+        for linea in pedido.get("Lineas", []):
+            for lp in linea.get("LineasPienso", []):
+                items.append({
+                    "Pienso": linea["Pienso"],
+                    "Silo": lp["Silo"],
+                    "Kilos": float(lp["Kilos"])
+                })
+
+        total = sum(x["Kilos"] for x in items)
+        if total <= MAX_KG:
+            return [pedido], ""
+
+        bloques = []
+        bloque_actual = []
+        kilos_bloque = 0.0
+
+        for item in items:
+            restante = item["Kilos"]
+            while restante > 0:
+                espacio = MAX_KG - kilos_bloque
+                if espacio == 0:
+                    bloques.append(bloque_actual)
+                    bloque_actual = []
+                    kilos_bloque = 0.0
+                    espacio = MAX_KG
+
+                asignar = min(restante, espacio)
+                bloque_actual.append({
+                    "Pienso": item["Pienso"],
+                    "Silo": item["Silo"],
+                    "Kilos": asignar
+                })
+                kilos_bloque += asignar
+                restante -= asignar
+
+        if bloque_actual:
+            bloques.append(bloque_actual)
+
+        # Si l'últim bloc queda per sota de 5000 kg, intentem reequilibrar amb l'anterior
+        if len(bloques) >= 2:
+            sum_ultimo = sum(x["Kilos"] for x in bloques[-1])
+            sum_penultimo = sum(x["Kilos"] for x in bloques[-2])
+            if sum_ultimo < MIN_KG:
+                faltan = MIN_KG - sum_ultimo
+                if (sum_penultimo - faltan) >= MIN_KG:
+                    # Movem quilos del penúltim bloc a l'últim
+                    mover = faltan
+                    for x in reversed(bloques[-2]):
+                        if mover <= 0:
+                            break
+                        trasvase = min(x["Kilos"], mover)
+                        x["Kilos"] -= trasvase
+                        bloques[-1].insert(0, {"Pienso": x["Pienso"], "Silo": x["Silo"], "Kilos": trasvase})
+                        mover -= trasvase
+                    bloques[-2] = [x for x in bloques[-2] if x["Kilos"] > 0]
+                else:
+                    return [], f"Al dividir el pedido de {int(total)} kg, el ultimo camion queda con {int(sum_ultimo)} kg (minimo 5000 kg)."
+
+        # Reconstruïm cada bloc amb l'estructura oficial de Pedido
+        pedidos_divididos = []
+        for b in bloques:
+            nuevo_p = {
+                "Granja": pedido["Granja"],
+                "FechaPedido": pedido["FechaPedido"],
+                "LoteGranja": pedido["LoteGranja"],
+                "Lineas": [],
+                "Observaciones": pedido.get("Observaciones", ""),
+            }
+            por_pienso = {}
+            for item in b:
+                por_pienso.setdefault(item["Pienso"], []).append({
+                    "Kilos": item["Kilos"],
+                    "Silo": item["Silo"]
+                })
+            for p_id, lps in por_pienso.items():
+                nuevo_p["Lineas"].append({"Pienso": p_id, "LineasPienso": lps})
+            pedidos_divididos.append(nuevo_p)
+
+        return pedidos_divididos, ""
+
     def handle_info_state(self, estado):
         model_parms = self.chatGPTResponse["ModelParms"]
         model_parms["Validado"] = "No"
@@ -488,9 +775,7 @@ class PedidoPiensoAgent:
         # TODO participantes:
         # Implementar aqui las consultas informativas opcionales:
         # - PP_INFO_FARMS
-        # - PP_INFO_SILOS
-        # - PP_INFO_PROGRAM
-        # - PP_INFO_PEDIDO
+        # -      # - PP_INFO_PEDIDO
         self.set_message(
             f"Consulta informativa {estado} no implementada todavia."
         )
