@@ -16,7 +16,7 @@ Arduino_GFX *gfx = new Arduino_CO5300(
 );
 Arduino_CO5300 *amoled = static_cast<Arduino_CO5300 *>(gfx);
 
-const char *const DEVICE_ID = "ratonX";
+const char *const DEVICE_ID = "raton12";
 
 const char *const DEFAULT_WIFI_SSID = "HackEPSX";
 const char *const DEFAULT_WIFI_PASS = "reto.vallcompanysX";
