@@ -39,6 +39,7 @@ logging.basicConfig(
     format="%(asctime)s | %(levelname)s | %(message)s",
 )
 logger = logging.getLogger("participant_agent")
+CHAT_HISTORY = []
 
 PEDIDOS_STORE_FILE = "pedidos_locales.json"
 
@@ -345,12 +346,33 @@ def handle_agent_request(payload):
     if not selected_agent:
         return {"reply": "No he recibido selected_agent desde brain."}
 
-    if selected_agent == "PedidoPienso":
-        return handle_pedido_pienso(payload)
-    if selected_agent == "Recordatorios":
-        return handle_recordatorios(payload)
+    # Guardamos lo que dice el usuario en el reloj (evitando duplicar si viene del simulador web)
+    if payload.get("device_id") != "web_simulator":
+        CHAT_HISTORY.append({
+            "from": "user",
+            "text": user_text,
+            "agent": selected_agent,
+            "time": datetime.now().strftime("%H:%M:%S")
+        })
 
-    return handle_generic_agent(selected_agent)
+    if selected_agent == "PedidoPienso":
+        result = handle_pedido_pienso(payload)
+    elif selected_agent == "Recordatorios":
+        result = handle_recordatorios(payload)
+    else:
+        result = handle_generic_agent(selected_agent)
+
+    # Guardamos la respuesta del agente
+    if payload.get("device_id") != "web_simulator":
+        CHAT_HISTORY.append({
+            "from": "bot",
+            "text": result.get("reply", ""),
+            "agent": selected_agent,
+            "state": result.get("agent_state", {}).get("ModelParms", {}).get("Estado", ""),
+            "time": datetime.now().strftime("%H:%M:%S")
+        })
+
+    return result
 
 
 @app.route("/health", methods=["GET"])
@@ -419,6 +441,10 @@ def api_get_farm_detalle(granja_id):
     except Exception as error:
         logger.exception("Error al obtener detalle de granja")
         return jsonify({"ok": False, "error": str(error)}), 500
+
+@app.route("/api/chat", methods=["GET"])
+def api_get_chat():
+    return jsonify({"ok": True, "messages": CHAT_HISTORY[-50:]}), 200
 
 @app.route("/register", methods=["POST"])
 def register():

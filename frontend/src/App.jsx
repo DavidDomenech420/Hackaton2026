@@ -21,13 +21,15 @@ export default function App() {
   const [alertaActiva, setAlertaActiva] = useState(null);
   const alertesMostradesRef = useRef(new Set());
 
-  // Estat per al Simulador del Rellotge (Pla B demo)
+  // Estat per al Simulador del Rellotge (sincronitzat amb el rellotge real + xat web)
   const [watchInput, setWatchInput] = useState("");
   const [watchState, setWatchState] = useState(null);
-  const [watchLogs, setWatchLogs] = useState([
-    { from: "bot", text: "Hola! Soc VallWatch. Digues-me quin pinso necessites o quin recordatori vols programar." }
-  ]);
+  const [liveClockLogs, setLiveClockLogs] = useState([]);
+  const [localSimLogs, setLocalSimLogs] = useState([]);
   const [sendingWatch, setSendingWatch] = useState(false);
+
+  // Referència al final del xat per baixar l'scroll automàticament
+  const chatEndRef = useRef(null);
 
   const cargarDetalleGranja = async (farm, silencioso = false) => {
     setSelectedFarm(farm);
@@ -46,10 +48,11 @@ export default function App() {
 
   const fetchAll = async () => {
     try {
-      const [resPed, resRec, resFarms] = await Promise.allSettled([
+      const [resPed, resRec, resFarms, resChat] = await Promise.allSettled([
         fetch(`${API_BASE}/api/pedidos`).then(r => r.json()),
         fetch(`${API_BASE}/api/recordatorios`).then(r => r.json()),
         fetch(`${API_BASE}/api/farms`).then(r => r.json()),
+        fetch(`${API_BASE}/api/chat`).then(r => r.json()),
       ]);
 
       if (resPed.status === "fulfilled" && resPed.value.pedidos) {
@@ -67,6 +70,9 @@ export default function App() {
           cargarDetalleGranja(selectedFarmRef.current, true);
         }
       }
+      if (resChat.status === "fulfilled" && resChat.value.ok) {
+        setLiveClockLogs(resChat.value.messages || []);
+      }
       setLastSync(new Date().toLocaleTimeString());
     } catch (e) {
       console.error("Error sincronitzant:", e);
@@ -75,7 +81,7 @@ export default function App() {
 
   useEffect(() => {
     fetchAll();
-    const interval = setInterval(fetchAll, 5000);
+    const interval = setInterval(fetchAll, 3000);
     return () => clearInterval(interval);
   }, []);
 
@@ -91,7 +97,6 @@ export default function App() {
         const diffMs = ara.getTime() - fechaParsed.getTime();
         const idUnic = r.reminder_id || `${rawFecha}-${idx}`;
 
-        // Si estem dins dels primers 60 segons des que ha arribat l'hora i no s'ha mostrat encara
         if (diffMs >= 0 && diffMs < 60000 && !alertesMostradesRef.current.has(idUnic)) {
           alertesMostradesRef.current.add(idUnic);
           setAlertaActiva({
@@ -111,7 +116,7 @@ export default function App() {
     if (!watchInput.trim() || sendingWatch) return;
     const text = watchInput.trim();
     setWatchInput("");
-    setWatchLogs(prev => [...prev, { from: "user", text }]);
+    setLocalSimLogs(prev => [...prev, { from: "user", text }]);
     setSendingWatch(true);
 
     try {
@@ -126,15 +131,29 @@ export default function App() {
         })
       });
       const data = await res.json();
-      setWatchLogs(prev => [...prev, { from: "bot", text: data.reply || "Sense resposta" }]);
+      setLocalSimLogs(prev => [...prev, { from: "bot", text: data.reply || "Sense resposta" }]);
       setWatchState(data.delete_conversation ? null : data.agent_state);
       fetchAll();
     } catch (err) {
-      setWatchLogs(prev => [...prev, { from: "bot", text: "Error connectant amb el servidor Flask." }]);
+      setLocalSimLogs(prev => [...prev, { from: "bot", text: "Error connectant amb el servidor Flask." }]);
     } finally {
       setSendingWatch(false);
     }
   };
+
+  // Combinem missatge inicial + conversa en directe del rellotge + missatges escrits al simulador
+  const watchLogs = [
+    { from: "bot", text: "Hola! Soc VallWatch. Parla al rellotge o escriu aquí per provar." },
+    ...liveClockLogs,
+    ...localSimLogs,
+  ];
+
+  // Baixa l'scroll del xat automàticament quan hi ha nous missatges o s'obre la pestanya
+  useEffect(() => {
+    if (tab === "simulador") {
+      chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
+    }
+  }, [watchLogs.length, tab]);
 
   // Càlcul de quilos totals
   const totalKilos = pedidos.reduce((acc, p) => {
@@ -152,16 +171,16 @@ export default function App() {
     return JSON.stringify(p).toLowerCase().includes(q);
   });
 
+  const lastLiveState = [...liveClockLogs].reverse().find(m => m.state)?.state;
+
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col">
       {/* AVÍS GEGANT EN VERMELL BRILLANT I AMB FLORETES */}
       {alertaActiva && (
         <div className="fixed inset-0 z-50 bg-rose-950/75 backdrop-blur-md flex items-center justify-center p-4">
           <div className="relative bg-gradient-to-b from-rose-950 via-slate-950 to-rose-950 border-2 border-rose-400 rounded-3xl max-w-lg w-full p-8 text-center shadow-[0_0_110px_rgba(244,63,94,0.65)] overflow-hidden">
-            {/* Barra superior neó vermella */}
             <div className="absolute top-0 inset-x-0 h-2 bg-gradient-to-r from-red-600 via-rose-400 to-red-600" />
 
-            {/* Floretes decoratives pels voltants */}
             <Flower2 className="w-10 h-10 text-rose-400/50 absolute top-5 left-5 -rotate-12 pointer-events-none" />
             <Flower2 className="w-8 h-8 text-pink-300/40 absolute top-14 left-14 rotate-45 pointer-events-none" />
             <Flower2 className="w-10 h-10 text-rose-400/50 absolute top-5 right-5 rotate-12 pointer-events-none" />
@@ -169,7 +188,6 @@ export default function App() {
             <Flower2 className="w-9 h-9 text-rose-400/35 absolute bottom-24 left-4 rotate-12 pointer-events-none" />
             <Flower2 className="w-9 h-9 text-rose-400/35 absolute bottom-24 right-4 -rotate-12 pointer-events-none" />
 
-            {/* Icona amb anell lluminós vermell */}
             <div className="relative w-24 h-24 mx-auto mb-6 flex items-center justify-center">
               <div className="absolute inset-0 rounded-full bg-rose-500/35 animate-ping" style={{ animationDuration: "2.2s" }} />
               <div className="relative w-20 h-20 bg-gradient-to-br from-rose-500 to-red-600 border-2 border-rose-200 rounded-full flex items-center justify-center shadow-[0_0_30px_rgba(244,63,94,0.8)]">
@@ -432,7 +450,6 @@ export default function App() {
         {/* ================= VISTA 2: EXPLORADOR DE GRANGES ================= */}
         {tab === "granges" && (
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-            {/* LLISTA DE GRANGES */}
             <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 max-h-[75vh] overflow-y-auto">
               <h2 className="text-base font-semibold mb-4 text-slate-200">Catàleg de Granges ({farms.length})</h2>
               <div className="space-y-2">
@@ -460,7 +477,6 @@ export default function App() {
               </div>
             </div>
 
-            {/* DETALL DE SITGES I PROGRAMA */}
             <div className="lg:col-span-2 bg-slate-900 border border-slate-800 rounded-2xl p-6">
               {!selectedFarm ? (
                 <p className="text-slate-400">Selecciona una granja per veure les seves sitges i programa.</p>
@@ -478,7 +494,6 @@ export default function App() {
                     </div>
                   </div>
 
-                  {/* SITGES */}
                   <div>
                     <h3 className="text-sm font-semibold uppercase tracking-wider text-slate-400 mb-3">Capacitat de Sitges</h3>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -496,7 +511,6 @@ export default function App() {
                     </div>
                   </div>
 
-                  {/* PROGRAMA D'ALIMENTACIÓ */}
                   <div>
                     <h3 className="text-sm font-semibold uppercase tracking-wider text-slate-400 mb-3">Programa d'Alimentació</h3>
                     <div className="overflow-x-auto">
@@ -559,23 +573,29 @@ export default function App() {
                   <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping"></span> VALLWATCH OS
                 </span>
                 <span className="text-xs text-slate-500">
-                  Estat: {watchState?.ModelParms?.Estado || "PP_WAITING"}
+                  Estat: {watchState?.ModelParms?.Estado || lastLiveState || "PP_WAITING"}
                 </span>
               </div>
 
-              {/* PANTALLA DE XAT */}
-              <div className="h-80 overflow-y-auto space-y-3 pr-1 mb-4">
+              {/* PANTALLA DE XAT (Sincronitzada amb el rellotge real + xat web) */}
+              <div className="h-80 overflow-y-auto overflow-x-auto space-y-3 pr-2 pb-2 mb-4">
                 {watchLogs.map((m, idx) => (
                   <div key={idx} className={`flex ${m.from === "user" ? "justify-end" : "justify-start"}`}>
-                    <div className={`max-w-[85%] rounded-2xl px-4 py-2.5 text-sm ${
+                    <div className={`max-w-[85%] rounded-2xl px-4 py-2.5 text-sm break-words ${
                       m.from === "user"
                         ? "bg-emerald-600 text-white rounded-br-none"
                         : "bg-slate-800 text-slate-200 rounded-bl-none"
                     }`}>
+                      {m.time && (
+                        <span className="block text-[10px] opacity-65 mb-0.5">
+                          {m.from === "user" ? "Rellotge" : m.agent || "Agent"} · {m.time}
+                        </span>
+                      )}
                       {m.text}
                     </div>
                   </div>
                 ))}
+                <div ref={chatEndRef} />
               </div>
 
               {/* INPUT DE VEU SIMULAT */}
@@ -597,7 +617,7 @@ export default function App() {
               </form>
             </div>
             <p className="text-center text-xs text-slate-500 mt-4 flex items-center justify-center gap-1">
-              <AlertCircle className="w-3.5 h-3.5" /> Connectat directament al vostre endpoint <code>/agent</code> real.
+              <AlertCircle className="w-3.5 h-3.5" /> Sincronitzat en directe amb el rellotge físic i l'endpoint <code>/agent</code>.
             </p>
           </div>
         )}
