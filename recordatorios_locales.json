@@ -1,9 +1,17 @@
 [
   {
-    "reminder_id": "147",
-    "created_at": "2026-11-29 00:08:37",
+    "reminder_id": "153",
+    "created_at": "2026-11-29 01:23:49",
+    "text": "Cumpleaños Julia Retrasada",
+    "scheduled_at": "2026-11-29 02:00",
+    "tone": "tono1",
+    "status": "pending"
+  },
+  {
+    "reminder_id": "152",
+    "created_at": "2026-11-29 01:21:14",
     "text": "",
-    "scheduled_at": "2026-11-29 12:30",
+    "scheduled_at": "2096-11-29 01:25",
     "tone": "tono1",
     "status": "pending"
   }
