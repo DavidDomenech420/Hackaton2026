@@ -11,7 +11,9 @@ from datetime import datetime
 from urllib.parse import urljoin
 
 import requests
-from flask import Flask, jsonify, request
+from flask import Flask, request, jsonify
+import json
+import os
 
 from PedidoPienso.PedidoPiensoAgent import PedidoPiensoAgent
 from PedidoPienso.PedidoPiensoPrompt import PedidoPiensoPrompt
@@ -38,6 +40,53 @@ logging.basicConfig(
 )
 logger = logging.getLogger("participant_agent")
 
+PEDIDOS_STORE_FILE = "pedidos_locales.json"
+
+
+def _load_local_pedidos():
+    if not os.path.exists(PEDIDOS_STORE_FILE):
+        return []
+    try:
+        with open(PEDIDOS_STORE_FILE, "r", encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return []
+
+
+def _save_local_pedido(record):
+    pedidos = _load_local_pedidos()
+    pedidos.insert(0, record)  # Los mÃ¡s recientes primero
+    with open(PEDIDOS_STORE_FILE, "w", encoding="utf-8") as f:
+        json.dump(pedidos, f, ensure_ascii=False, indent=2)
+
+RECORDATORIOS_STORE_FILE = "recordatorios_locales.json"
+
+
+def _load_local_reminders():
+    if not os.path.exists(RECORDATORIOS_STORE_FILE):
+        return []
+    try:
+        with open(RECORDATORIOS_STORE_FILE, "r", encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return []
+
+
+def _save_local_reminder(record):
+    reminders = _load_local_reminders()
+    reminders.insert(0, record)
+    with open(RECORDATORIOS_STORE_FILE, "w", encoding="utf-8") as f:
+        json.dump(reminders, f, ensure_ascii=False, indent=2)
+
+
+def _mark_local_reminder_cancelled(reminder_id):
+    reminders = _load_local_reminders()
+    for item in reminders:
+        if str(item.get("reminder_id")) == str(reminder_id):
+            item["status"] = "cancelled"
+            item["cancelled_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    with open(RECORDATORIOS_STORE_FILE, "w", encoding="utf-8") as f:
+        json.dump(reminders, f, ensure_ascii=False, indent=2)
 
 def build_brain_headers():
     return {
@@ -125,18 +174,30 @@ def create_pedido(granja, fecha_pedido, lote_granja, lines, metadata=None, obser
         "observaciones": observaciones or "",
         "metadata": metadata or {},
     }
-    return brain_post("/participant_api/pedidos", payload)
+    response_data = brain_post("/participant_api/pedidos", payload)
+
+    # Guardamos copia local para que React pueda listarlos
+    pedido_info = response_data.get("pedido", {})
+    _save_local_pedido({
+        "pedido_id": pedido_info.get("pedido_id", f"LOCAL-{int(datetime.now().timestamp())}"),
+        "created_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "granja": granja,
+        "fecha_pedido": fecha_pedido,
+        "lote_granja": lote_granja,
+        "kilos_totales": pedido_info.get("kilos_totales", sum(float(l.get("kilos", 0)) for l in lines)),
+        "lines": lines,
+        "observaciones": observaciones or "",
+    })
+
+    return response_data
 
 
-def list_reminders(include_closed=False, limit=10):
-    return brain_get(
-        "/participant_api/reminders",
-        {
-            "device_id": DEVICE_ID,
-            "include_closed": 1 if include_closed else 0,
-            "limit": limit,
-        },
-    )
+def list_pedidos(limit=20):
+    pedidos = _load_local_pedidos()[:limit]
+    return {
+        "count": len(pedidos),
+        "pedidos": pedidos,
+    }
 
 
 def create_reminder(text, scheduled_at, tone="tono1", metadata=None):
@@ -147,8 +208,40 @@ def create_reminder(text, scheduled_at, tone="tono1", metadata=None):
         "tone": tone,
         "metadata": metadata or {},
     }
-    return brain_post("/participant_api/reminders", payload)
+    response_data = brain_post("/participant_api/reminders", payload)
 
+    reminder_info = response_data.get("reminder", {})
+    _save_local_reminder({
+        "reminder_id": reminder_info.get("reminder_id", f"REM-{int(datetime.now().timestamp())}"),
+        "created_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "text": text,
+        "scheduled_at": scheduled_at,
+        "tone": tone,
+        "status": reminder_info.get("status", "active"),
+    })
+
+    return response_data
+
+
+def cancel_reminder(reminder_id):
+    payload = {
+        "device_id": DEVICE_ID,
+        "reminder_id": reminder_id,
+    }
+    response_data = brain_post("/participant_api/reminders/cancel", payload)
+    _mark_local_reminder_cancelled(reminder_id)
+    return response_data
+
+
+def list_reminders(include_closed=False, limit=10):
+    reminders = _load_local_reminders()
+    if not include_closed:
+        reminders = [r for r in reminders if r.get("status") == "active"]
+    reminders = reminders[:limit]
+    return {
+        "count": len(reminders),
+        "reminders": reminders,
+    }
 
 def cancel_reminder(reminder_id):
     payload = {
@@ -271,6 +364,61 @@ def health():
         }
     ), 200
 
+@app.after_request
+def add_cors_headers(response):
+    response.headers["Access-Control-Allow-Origin"] = "*"
+    response.headers["Access-Control-Allow-Headers"] = "Content-Type, Authorization"
+    response.headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
+    return response
+
+
+@app.route("/api/pedidos", methods=["GET"])
+def api_get_pedidos():
+    try:
+        limit = request.args.get("limit", default=20, type=int)
+        result = list_pedidos(limit=limit)
+        return jsonify(result), 200
+    except Exception as error:
+        logger.exception("Error al obtener la lista de pedidos desde Brain")
+        return jsonify({"error": str(error), "pedidos": []}), 500
+
+
+@app.route("/api/recordatorios", methods=["GET"])
+def api_get_recordatorios():
+    try:
+        include_closed = request.args.get("include_closed", default=1, type=int) == 1
+        limit = request.args.get("limit", default=20, type=int)
+        result = list_reminders(include_closed=include_closed, limit=limit)
+        return jsonify(result), 200
+    except Exception as error:
+        logger.exception("Error al obtener la lista de recordatorios desde Brain")
+        return jsonify({"error": str(error), "reminders": []}), 500
+
+@app.route("/api/farms", methods=["GET"])
+def api_get_farms():
+    try:
+        data = get_farms(vigente_only=False)
+        return jsonify({"ok": True, "farms": data.get("farms", [])}), 200
+    except Exception as error:
+        logger.exception("Error al obtener granjas desde Brain")
+        return jsonify({"ok": False, "error": str(error), "farms": []}), 500
+
+
+@app.route("/api/farms/<granja_id>/detalle", methods=["GET"])
+def api_get_farm_detalle(granja_id):
+    try:
+        silos = get_farm_silos(granja_id).get("silos", [])
+        program = get_farm_program(granja_id).get("program", {})
+        lots = get_farm_lots(granja_id).get("lots", [])
+        return jsonify({
+            "ok": True,
+            "silos": silos,
+            "program": program,
+            "lots": lots,
+        }), 200
+    except Exception as error:
+        logger.exception("Error al obtener detalle de granja")
+        return jsonify({"ok": False, "error": str(error)}), 500
 
 @app.route("/register", methods=["POST"])
 def register():

@@ -97,7 +97,7 @@ class ReminderAgent:
         reminder["Texto"] = (reminder.get("Texto") or "").strip()
         reminder["Fecha"] = (reminder.get("Fecha") or "").strip()
         reminder["Hora"] = (reminder.get("Hora") or "").strip()
-        reminder["Tono"] = self._normalize_tone(reminder.get("Tono"))
+        reminder["Tono"] = self._normalizeTone(reminder.get("Tono"))
 
 
     # Descripción: Marca Validado como "No" y devuelve el estado a REM_CAPTURE cuando falla la validación del recordatorio, asignando un mensaje claro para pantalla y voz según el motivo concreto del fallo.
