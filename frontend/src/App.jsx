@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from "react";
 import {
   Wheat, Bell, Warehouse, Watch, RefreshCw, Send,
-  CheckCircle2, Clock, Search, AlertCircle, Layers
+  CheckCircle2, Clock, Search, AlertCircle, Layers, Flower2
 } from "lucide-react";
 
 const API_BASE = "http://127.0.0.1:5000";
@@ -16,6 +16,10 @@ export default function App() {
   const [farmDetalle, setFarmDetalle] = useState(null);
   const [search, setSearch] = useState("");
   const [lastSync, setLastSync] = useState("");
+
+  // Estat per a l'avís gegant quan arriba l'hora d'un recordatori
+  const [alertaActiva, setAlertaActiva] = useState(null);
+  const alertesMostradesRef = useRef(new Set());
 
   // Estat per al Simulador del Rellotge (Pla B demo)
   const [watchInput, setWatchInput] = useState("");
@@ -60,7 +64,6 @@ export default function App() {
         if (!selectedFarmRef.current && list.length > 0) {
           cargarDetalleGranja(list[0]);
         } else if (selectedFarmRef.current) {
-          // Refresca en segundo plano la granja que estás mirando sin parpadeos
           cargarDetalleGranja(selectedFarmRef.current, true);
         }
       }
@@ -75,6 +78,32 @@ export default function App() {
     const interval = setInterval(fetchAll, 5000);
     return () => clearInterval(interval);
   }, []);
+
+  // Comprova cada segon si algun recordatori acaba d'arribar a la seva hora
+  useEffect(() => {
+    const checkAlarms = setInterval(() => {
+      const ara = new Date();
+      recordatorios.forEach((r, idx) => {
+        const rawFecha = r.scheduled_at || r.fecha || "";
+        const fechaParsed = new Date(rawFecha.replace(" ", "T"));
+        if (isNaN(fechaParsed.getTime())) return;
+
+        const diffMs = ara.getTime() - fechaParsed.getTime();
+        const idUnic = r.reminder_id || `${rawFecha}-${idx}`;
+
+        // Si estem dins dels primers 60 segons des que ha arribat l'hora i no s'ha mostrat encara
+        if (diffMs >= 0 && diffMs < 60000 && !alertesMostradesRef.current.has(idUnic)) {
+          alertesMostradesRef.current.add(idUnic);
+          setAlertaActiva({
+            text: r.text || r.texto || "Recordatori programat!",
+            hora: fechaParsed.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+          });
+        }
+      });
+    }, 1000);
+
+    return () => clearInterval(checkAlarms);
+  }, [recordatorios]);
 
   // Enviar missatge des del Simulador del Rellotge a /agent
   const sendWatchMessage = async (e) => {
@@ -125,6 +154,51 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col">
+      {/* AVÍS GEGANT EN VERMELL BRILLANT I AMB FLORETES */}
+      {alertaActiva && (
+        <div className="fixed inset-0 z-50 bg-rose-950/75 backdrop-blur-md flex items-center justify-center p-4">
+          <div className="relative bg-gradient-to-b from-rose-950 via-slate-950 to-rose-950 border-2 border-rose-400 rounded-3xl max-w-lg w-full p-8 text-center shadow-[0_0_110px_rgba(244,63,94,0.65)] overflow-hidden">
+            {/* Barra superior neó vermella */}
+            <div className="absolute top-0 inset-x-0 h-2 bg-gradient-to-r from-red-600 via-rose-400 to-red-600" />
+
+            {/* Floretes decoratives pels voltants */}
+            <Flower2 className="w-10 h-10 text-rose-400/50 absolute top-5 left-5 -rotate-12 pointer-events-none" />
+            <Flower2 className="w-8 h-8 text-pink-300/40 absolute top-14 left-14 rotate-45 pointer-events-none" />
+            <Flower2 className="w-10 h-10 text-rose-400/50 absolute top-5 right-5 rotate-12 pointer-events-none" />
+            <Flower2 className="w-8 h-8 text-pink-300/40 absolute top-14 right-14 -rotate-45 pointer-events-none" />
+            <Flower2 className="w-9 h-9 text-rose-400/35 absolute bottom-24 left-4 rotate-12 pointer-events-none" />
+            <Flower2 className="w-9 h-9 text-rose-400/35 absolute bottom-24 right-4 -rotate-12 pointer-events-none" />
+
+            {/* Icona amb anell lluminós vermell */}
+            <div className="relative w-24 h-24 mx-auto mb-6 flex items-center justify-center">
+              <div className="absolute inset-0 rounded-full bg-rose-500/35 animate-ping" style={{ animationDuration: "2.2s" }} />
+              <div className="relative w-20 h-20 bg-gradient-to-br from-rose-500 to-red-600 border-2 border-rose-200 rounded-full flex items-center justify-center shadow-[0_0_30px_rgba(244,63,94,0.8)]">
+                <Bell className="w-10 h-10 text-white" />
+              </div>
+            </div>
+
+            <div className="inline-flex items-center gap-2 bg-rose-500/25 border border-rose-400/60 text-rose-200 px-4 py-1.5 rounded-full text-xs font-bold uppercase tracking-widest shadow-sm">
+              <Flower2 className="w-3.5 h-3.5 text-rose-300" />
+              Avís del Rellotge · {alertaActiva.hora}
+              <Flower2 className="w-3.5 h-3.5 text-rose-300" />
+            </div>
+
+            <div className="bg-rose-950/60 border border-rose-500/40 rounded-2xl p-6 my-6 shadow-inner">
+              <h2 className="text-2xl sm:text-3xl font-extrabold text-white leading-snug drop-shadow">
+                {alertaActiva.text}
+              </h2>
+            </div>
+
+            <button
+              onClick={() => setAlertaActiva(null)}
+              className="w-full bg-gradient-to-r from-red-600 via-rose-500 to-red-600 hover:from-rose-500 hover:to-pink-500 text-white font-extrabold text-lg py-4 rounded-2xl shadow-[0_0_30px_rgba(244,63,94,0.5)] border border-rose-300/40 transition active:scale-[0.99] cursor-pointer"
+            >
+              Entès · Tancar avís
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* NAVBAR SUPERIOR */}
       <header className="bg-slate-900 border-b border-slate-800 px-6 py-4 flex flex-wrap items-center justify-between gap-4 sticky top-0 z-10">
         <div className="flex items-center gap-3">
@@ -296,19 +370,58 @@ export default function App() {
                   </div>
                 ) : (
                   <div className="space-y-3">
-                    {recordatorios.map((r, i) => (
-                      <div key={i} className="bg-slate-950 border border-slate-800 rounded-xl p-4">
-                        <p className="text-sm font-medium text-white">{r.text || r.texto}</p>
-                        <div className="flex items-center justify-between mt-3 text-xs text-slate-400">
-                          <span className="flex items-center gap-1">
-                            <Clock className="w-3.5 h-3.5 text-amber-400" /> {r.scheduled_at || r.fecha}
-                          </span>
-                          <span className="bg-amber-500/15 text-amber-300 px-2 py-0.5 rounded">
-                            {r.status || "Programat"}
-                          </span>
+                    {recordatorios.map((r, i) => {
+                      const rawFecha = r.scheduled_at || r.fecha || "";
+                      const fechaParsed = new Date(rawFecha.replace(" ", "T"));
+                      const esAtrasada = !isNaN(fechaParsed.getTime()) && fechaParsed < new Date();
+                      const horaStr = !isNaN(fechaParsed.getTime())
+                        ? fechaParsed.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+                        : rawFecha;
+                      const dataStr = !isNaN(fechaParsed.getTime())
+                        ? fechaParsed.toLocaleDateString()
+                        : "";
+
+                      return (
+                        <div
+                          key={i}
+                          className={`rounded-xl p-4 border transition ${
+                            esAtrasada
+                              ? "bg-rose-950/20 border-rose-900/40 opacity-65"
+                              : "bg-slate-950 border-slate-800"
+                          }`}
+                        >
+                          <div className="flex items-start justify-between gap-2 mb-2">
+                            <div className="flex items-baseline gap-2">
+                              <span
+                                className={`text-2xl font-bold tracking-tight flex items-center gap-1.5 ${
+                                  esAtrasada ? "text-rose-300/80" : "text-amber-400"
+                                }`}
+                              >
+                                <Clock className="w-5 h-5 shrink-0" />
+                                {horaStr}
+                              </span>
+                              {dataStr && (
+                                <span className="text-xs text-slate-400">{dataStr}</span>
+                              )}
+                            </div>
+
+                            <span
+                              className={`text-xs px-2.5 py-0.5 rounded-full font-medium shrink-0 ${
+                                esAtrasada
+                                  ? "bg-rose-500/20 text-rose-300 border border-rose-500/30"
+                                  : "bg-amber-500/15 text-amber-300"
+                              }`}
+                            >
+                              {esAtrasada ? "Endarrerida" : (r.status || "Programat")}
+                            </span>
+                          </div>
+
+                          <p className={`text-sm font-medium ${esAtrasada ? "text-slate-300" : "text-white"}`}>
+                            {r.text || r.texto}
+                          </p>
                         </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
               </div>
