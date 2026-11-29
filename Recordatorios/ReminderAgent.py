@@ -237,7 +237,7 @@ class ReminderAgent:
             cleaned = tone.strip().lower()
             if (cleaned in self.VALID_TONES):
                 return cleaned
-            return "tono1"
+        return "tono1"
 
     def _normalize_natural_datetime(self, fecha_str, hora_str, now):
         """
@@ -247,16 +247,26 @@ class ReminderAgent:
         f = (fecha_str or "").strip().lower()
         h = (hora_str or "").strip().lower()
 
-        # Expresiones relativas (p.ej. "en 10 minutos", "en 3 horas")
-        rel_match = re.fullmatch(r"(?:en\s+)?(\d+)\s*(minuto|minutos|min|hora|horas)", f if f else h,)
-        if rel_match:
-            amount = int(rel_match.group(1))
-            unit = rel_match.group(2)
-            delta = timedelta(minutes=amount) if unit.startswith("min") else timedelta(hours=amount)
-            target = now + delta
-            return target.strftime("%d-%m-%Y"), target.strftime("%H:%M")
-        
-        # Normalizacion de fecha
+        # Expresiones relativas (p.ej. "en 10 minutos", "en 3 horas") en fecha u hora.
+        for candidato in (f, h):
+            if not candidato:
+                continue
+            rel_match = re.fullmatch(
+                r"(?:en\s+)?(\d+)\s*(minuto|minutos|min|hora|horas)",
+                candidato,
+            )
+            if rel_match:
+                amount = int(rel_match.group(1))
+                unit = rel_match.group(2)
+                delta = (
+                    timedelta(minutes=amount)
+                    if unit.startswith("min")
+                    else timedelta(hours=amount)
+                )
+                target = now + delta
+                return target.strftime("%d-%m-%Y"), target.strftime("%H:%M")
+
+        # Normalización de fecha.
         if f in {"hoy"}:
             f = now.strftime("%d-%m-%Y")
         elif f in {"mañana", "manana"}:
@@ -264,7 +274,7 @@ class ReminderAgent:
         elif f in {"pasado mañana", "pasado manana"}:
             f = (now + timedelta(days=2)).strftime("%d-%m-%Y")
 
-        # Normalizacion hora
+        # Normalización de hora y franjas del día.
         if h in {"mediodía", "mediodia", "a mediodia", "a mediodía"}:
             h = "12:00"
         elif h in {"esta tarde", "por la tarde", "tarde"} and not f:
@@ -397,19 +407,64 @@ class ReminderAgent:
             "scheduled_at": scheduled_dt.strftime("%Y-%m-%d %H:%M"),
         }
     
-
+# Descripción: consulta los recordatoris activos en Brain y prepara un resumen breve para el reloj.
     def handle_info_state(self):
-        model_parms = self.chatGPTResponse["ModelParms"]
+        # Obtenemos ModelParms de forma segura, y si no existe, se usa un diccionario vacío
+
+        model_parms = self.chatGPTResponse.get("ModelParms")
+        if not isinstance(model_parms, dict):
+            model_parms = {}
+            self.chatGPTResponse["ModelParms"] = model_parms
+
+        # Dejamos validado en "NO" y volvemos a REM_CAPTURE, dejando listo al agente para que, tras leer los recordatorios, el usuario pueda pedir crear, cancelar o salir en el siguiente mensaje. 
+
         model_parms["Validado"] = "No"
         model_parms["Estado"] = "REM_CAPTURE"
 
-        # TODO participantes:
-        # Implementar aqui la consulta opcional de recordatorios existentes.
-        # Podeis apoyaros en brain_api["list_reminders"](...).
-        self.set_message(
-            "Consulta de recordatorios no implementada todavia."
-        )
 
+        try: 
+            # Llamada al helper de Brian para listar los recordatorios no cerrados (límite corto para el reloj. Al pasar include_closed=False pides sólo los pendientes, y el limit=5 acota la salida para no saturar la pantalla pequeña del reloj.
+            resultado = self.brain_api["list_reminders"](include_closed=False, limit=5)
+            # Extraemos la lista "reminders" solo si resultado es un dict; si no, lista vacía [].
+            recordatorios = resultado.get("reminders") if isinstance(resultado, dict) else []
+            if not isinstance(recordatorios, list):
+                recordatorios = []
+
+            # Si no hay recordatorios activos, avisamos brevemente en pantalla y voz.
+            if not recordatorios:
+                self.set_message(
+                    "No tienes recordatorios pendientes.",
+                    "No tienes recordatorios pendientes.",
+                )
+                return
+            # Construimos líneas cortas: cada elemento suele traer `text` y `scheduled_at`.
+            partes = []
+            for item in recordatorios:
+                if not isinstance(item, dict):
+                    continue
+                # Texto descriptivo de la alarma, con .strip() limpia espacios; si el recordatorio no tiene texto, usamos "Alarma".
+                texto = (item.get("text") or "").strip() or "Alarma"
+                # (item.get("scheduled_at") or "") evita NoneType al hacer .strip().
+                fecha_hora = str(item.get("scheduled_at") or "").strip()
+                if fecha_hora:
+                    partes.append(f"{texto} ({fecha_hora})")
+                else:
+                    partes.append(texto)
+
+            # Unimos los elementos con " | " para leerlos/verlos de forma compacta en el reloj.
+            resumen = "Recordatorios: " + " | ".join(partes)
+            self.set_message(resumen, resumen)
+
+        # Capturamos cualquier fallo de red o de la API de Brain para no romper la petición. Si falla la conexión o el endpoint lanza una excepción que se registra en self.logger. 
+        except Exception as e:
+            if self.logger:
+                self.logger.error(f"Error consultando recordatorios: {e}")
+            self.set_message(
+                "No he podido consultar los recordatorios.",
+                "Error al consultar los recordatorios.",
+            )
+
+    
     def createReminder(self, reminder):
         # TODO participantes:
         # 1. Convertir Fecha + Hora al formato final esperado por brain:
@@ -437,17 +492,78 @@ class ReminderAgent:
         return resultado
         
 
+    # Intenta cancelar un recordatorio existente usando ReminderId o buscando por texto/fecha.
     def handle_cancel_state(self):
-        model_parms = self.chatGPTResponse["ModelParms"]
+        model_parms = self.chatGPTResponse.get("ModelParms")
+        if not isinstance(model_parms, dict):
+            model_parms = {}
+            self.chatGPTResponse["ModelParms"] = model_parms
+
+        # Por defecto, tras intentar cancelar dejamos Validado en "No" y Estado en "REM_CAPTURE".
         model_parms["Validado"] = "No"
         model_parms["Estado"] = "REM_CAPTURE"
 
-        # TODO participantes:
-        # Implementar aqui la cancelacion opcional de recordatorios.
-        # Podeis apoyaros en brain_api["cancel_reminder"](...).
-        self.set_message(
-            "Cancelacion de recordatorios no implementada todavia."
-        )
+        reminder = model_parms.get("Reminder")
+        if not isinstance(reminder, dict):
+            reminder = {}
+
+        # Limpiamos el posible ID y el texto que el usuario haya indicado para cancelar. Ya que raramente el usuario sabrá el id exacto del reminder, cogemos el texto de la alarma en lowercase para poder buscarlo por descripción. 
+        reminder_id = str(reminder.get("ReminderId") or "").strip()
+        texto_objetivo = (reminder.get("Texto") or "").strip().lower()
+
+        try:
+            # Si no tenemos ReminderId directo pero sí un texto, consultamos los activos para buscarlo.
+            if not reminder_id and texto_objetivo:
+                listado = self.brain_api["list_reminders"](include_closed=False, limit=10)  # Trae hasta 10 recordatorios no cerrados ni cancelados
+
+                items = listado.get("reminders") if isinstance(listado, dict) else []
+                if isinstance(items, list):
+                    for item in items:
+                        if not isinstance(item, dict):
+                            continue
+                        desc_item = (item.get("text") or "").strip().lower()
+                        # Si listado es un diccionario lee su clave "reminders". Si no, usa [] y comprueba isinstance(items, list) antes de iterar.
+
+                        if texto_objetivo in desc_item or desc_item == texto_objetivo:  
+                            reminder_id = str(item.get("reminder_id") or "").strip()
+                            break
+
+            # Sin reminder_id no podemos llamar a cancel_reminder de forma segura.
+            if not reminder_id:
+                self.set_message(
+                    "Indica qué recordatorio quieres cancelar.",
+                    "¿Qué recordatorio quieres cancelar?",
+                )
+                return
+
+            # Llamamos al endpoint de Brain para cancelar el recordatorio por su ID.
+            respuesta = self.brain_api["cancel_reminder"](reminder_id)
+            # Verificamos explícitamente `updated is True` para no anunciar éxito si no se actualizó.
+            actualizado = bool(isinstance(respuesta, dict) and respuesta.get("updated") is True)
+
+            if actualizado:
+                # Limpiamos ReminderId del estado actual si coincidía con el cancelado.
+                if str(reminder.get("ReminderId") or "").strip() == reminder_id:
+                    reminder["ReminderId"] = ""
+                self.set_message(
+                    "Recordatorio cancelado.",
+                    "Recordatorio cancelado.",
+                )
+            else:
+                self.set_message(
+                    "No se ha podido cancelar el recordatorio.",
+                    "No se pudo cancelar.",
+                )
+
+        except Exception as e:
+            if self.logger:
+                self.logger.error(f"Error cancelando recordatorio: {e}")
+            self.set_message(
+                "Error al cancelar el recordatorio.",
+                "Error al cancelar el recordatorio.",
+            )
+
+    
 
     def should_end_conversation_after_create(self, created_result):
         return True
@@ -490,32 +606,3 @@ class ReminderAgent:
             except ValueError:
                 continue
         raise ValueError(f"Formato de fecha/hora no soportado: '{fecha}' '{hora}'")
-
-
-    # Descripción: Toma el diccionario del recordatorio, formatea la fecha y hora a la exigida -> YYY-MM-DD HH:MM, normaliza el tono y llama a brain_api["create_reminder"] para guardarlo en Brain, registrando el ReminderId asignado y fijando el mensaje de confirmación si la llamada tiene éxito. 
-    # def createReminder(self, reminder):
-    #     if not isinstance(reminder, dict):  # Validación de entrada: DEBE ser un diccionario
-    #         raise ValueError("Datos de recordatorio inválidos.")
-
-    #     scheduled_at = self._format_scheduled_at(   # Normalización de fecha y hora
-    #         reminder.get("Fecha"),
-    #         reminder.get("Hora"),
-    #     )
-    #     texto = (reminder.get("Texto") or "").strip()   # Limpia Texto
-    #     tono = (reminder.get("Tono") or "tono1").strip()    # Limpia tono
-    #     if tono not in self.VALID_TONES:    # Si el tono no es válido se asigna el tono1
-    #         tono = "tono1"
-
-    #     resultado = self.brain_api["create_reminder"](  # Llamada a Brain
-    #         text=texto,
-    #         scheduled_at=scheduled_at,
-    #         tone=tono,
-    #     )
-
-    #     creado = resultado.get("reminder") if isinstance(resultado, dict) else {}  # Si resultado es un diccionario, obtener "reminder" 
-    #     if isinstance(creado, dict) and creado.get("reminder_id") is not None: # Si creado es un diccionario y reminder existe:
-    #         reminder["ReminderId"] = str(creado["reminder_id"]) # Se convierte a str y se guarda.
-
-    #     reminder["Tono"] = tono
-    #     self.set_message("Recordatorio creado.", "Recordatorio creado.")
-    #     return resultado
