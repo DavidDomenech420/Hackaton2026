@@ -1,1 +1,31 @@
 @import "tailwindcss";
+
+/* Estil personalitzat per a totes les barres de scroll (vertical i horitzontal) */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: #334155 #020617;
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px; /* Barra de scroll horitzontal */
+}
+
+::-webkit-scrollbar-track {
+  background: #020617; /* slate-950 */
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #334155; /* slate-700 */
+  border-radius: 9999px;
+  border: 2px solid #020617;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #10b981; /* emerald-500 */
+}
+
+::-webkit-scrollbar-corner {
+  background: #020617;
+}
