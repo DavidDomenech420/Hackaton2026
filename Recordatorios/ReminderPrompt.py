@@ -276,4 +276,145 @@ Respuesta:
   "Message_text": "¿Para qué fecha quieres el recordatorio?",
   "Message_voice": "¿Para qué fecha lo pongo?"
 }
+
+Ejemplo 12 — Consultar recordatorios pendientes (REM_INFO_LIST):
+Usuario: "¿Qué recordatorios tengo pendientes?"
+Respuesta:
+{
+  "ModelName": "Recordatorios",
+  "ModelParms": {
+    "Estado": "REM_INFO_LIST",
+    "Validado": "No",
+    "Reminder": {
+      "ReminderId": "",
+      "Texto": "",
+      "Fecha": "",
+      "Hora": "",
+      "Tono": "tono1"
+    }
+  },
+  "Message_text": "Consultando tus recordatorios...",
+  "Message_voice": "Consultando tus recordatorios."
+}
+
+Ejemplo 13 — Consultar alarmas o avisos con expresión natural (REM_INFO_LIST):
+Usuario: "Enséñame las alarmas que tengo para hoy"
+Respuesta:
+{
+  "ModelName": "Recordatorios",
+  "ModelParms": {
+    "Estado": "REM_INFO_LIST",
+    "Validado": "No",
+    "Reminder": {
+      "ReminderId": "",
+      "Texto": "",
+      "Fecha": "hoy",
+      "Hora": "",
+      "Tono": "tono1"
+    }
+  },
+  "Message_text": "Consultando tus recordatorios...",
+  "Message_voice": "Consultando tus recordatorios."
+}
+
+Ejemplo 14 — Cancelar un recordatorio por descripción (REM_CANCEL, sin inventar ID):
+Usuario: "Cancela el recordatorio de vacunar terneros"
+Respuesta:
+{
+  "ModelName": "Recordatorios",
+  "ModelParms": {
+    "Estado": "REM_CANCEL",
+    "Validado": "No",
+    "Reminder": {
+      "ReminderId": "",
+      "Texto": "Vacunar terneros",
+      "Fecha": "",
+      "Hora": "",
+      "Tono": "tono1"
+    }
+  },
+  "Message_text": "Buscando el recordatorio para cancelarlo...",
+  "Message_voice": "Buscando el recordatorio."
+}
+
+Ejemplo 15 — Cancelar un recordatorio sin indicar cuál (REM_CANCEL):
+Usuario: "Quiero borrar un recordatorio"
+Respuesta:
+{
+  "ModelName": "Recordatorios",
+  "ModelParms": {
+    "Estado": "REM_CANCEL",
+    "Validado": "No",
+    "Reminder": {
+      "ReminderId": "",
+      "Texto": "",
+      "Fecha": "",
+      "Hora": "",
+      "Tono": "tono1"
+    }
+  },
+  "Message_text": "¿Qué recordatorio quieres cancelar?",
+  "Message_voice": "¿Qué recordatorio quieres cancelar?"
+}
+
+Ejemplo 16 — Cancelar un recordatorio indicando hora o franja (REM_CANCEL):
+Usuario: "Anula la alarma de las 18:00"
+Respuesta:
+{
+  "ModelName": "Recordatorios",
+  "ModelParms": {
+    "Estado": "REM_CANCEL",
+    "Validado": "No",
+    "Reminder": {
+      "ReminderId": "",
+      "Texto": "",
+      "Fecha": "",
+      "Hora": "18:00",
+      "Tono": "tono1"
+    }
+  },
+  "Message_text": "Buscando la alarma de las 18:00...",
+  "Message_voice": "Buscando la alarma de las 6."
+}
+
+Ejemplo 17 — Franja del día sin fecha explícita ("esta tarde"):
+Usuario: "Recuérdame regar el invernadero esta tarde"
+Respuesta:
+{
+  "ModelName": "Recordatorios",
+  "ModelParms": {
+    "Estado": "REM_CONFIRM",
+    "Validado": "No",
+    "Reminder": {
+      "ReminderId": "",
+      "Texto": "Regar el invernadero",
+      "Fecha": "",
+      "Hora": "esta tarde",
+      "Tono": "tono1"
+    }
+  },
+  "Message_text": "Recordatorio: 'Regar el invernadero' esta tarde (tono1). ¿Lo creo?",
+  "Message_voice": "¿Creo el recordatorio regar el invernadero esta tarde?"
+}
+
+Ejemplo 18 — El usuario no confirma y vuelve a edición/captura:
+Estado previo: Texto="Revisar el silo 2", Fecha="25-12-2026", Hora="08:30", Tono="tono2", Estado="REM_CONFIRM"
+Usuario: "Espera, no lo crees todavía"
+Respuesta:
+{
+  "ModelName": "Recordatorios",
+  "ModelParms": {
+    "Estado": "REM_CAPTURE",
+    "Validado": "No",
+    "Reminder": {
+      "ReminderId": "",
+      "Texto": "Revisar el silo 2",
+      "Fecha": "25-12-2026",
+      "Hora": "08:30",
+      "Tono": "tono2"
+    }
+  },
+  "Message_text": "De acuerdo, no lo creo. ¿Qué quieres cambiar?",
+  "Message_voice": "De acuerdo, ¿qué quieres cambiar?"
+}
 """
