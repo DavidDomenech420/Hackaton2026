@@ -55,7 +55,11 @@ def _load_local_pedidos():
 
 def _save_local_pedido(record):
     pedidos = _load_local_pedidos()
+<<<<<<< HEAD
     pedidos.insert(0, record)  # Los más recientes primero
+=======
+    pedidos.insert(0, record)  # Los mÃ¡s recientes primero
+>>>>>>> julia
     with open(PEDIDOS_STORE_FILE, "w", encoding="utf-8") as f:
         json.dump(pedidos, f, ensure_ascii=False, indent=2)
 
@@ -393,6 +397,32 @@ def api_get_recordatorios():
     except Exception as error:
         logger.exception("Error al obtener la lista de recordatorios desde Brain")
         return jsonify({"error": str(error), "reminders": []}), 500
+
+@app.route("/api/farms", methods=["GET"])
+def api_get_farms():
+    try:
+        data = get_farms(vigente_only=False)
+        return jsonify({"ok": True, "farms": data.get("farms", [])}), 200
+    except Exception as error:
+        logger.exception("Error al obtener granjas desde Brain")
+        return jsonify({"ok": False, "error": str(error), "farms": []}), 500
+
+
+@app.route("/api/farms/<granja_id>/detalle", methods=["GET"])
+def api_get_farm_detalle(granja_id):
+    try:
+        silos = get_farm_silos(granja_id).get("silos", [])
+        program = get_farm_program(granja_id).get("program", {})
+        lots = get_farm_lots(granja_id).get("lots", [])
+        return jsonify({
+            "ok": True,
+            "silos": silos,
+            "program": program,
+            "lots": lots,
+        }), 200
+    except Exception as error:
+        logger.exception("Error al obtener detalle de granja")
+        return jsonify({"ok": False, "error": str(error)}), 500
 
 @app.route("/register", methods=["POST"])
 def register():

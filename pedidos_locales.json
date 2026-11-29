@@ -1,16 +1,32 @@
 [
   {
-    "pedido_id": 68,
-    "created_at": "2026-11-29 00:12:00",
+    "pedido_id": 81,
+    "created_at": "2026-11-29 01:28:12",
+    "granja": "0002",
+    "fecha_pedido": "20261129",
+    "lote_granja": "02",
+    "kilos_totales": 8000.0,
+    "lines": [
+      {
+        "pienso": "CC-31",
+        "kilos": 8000.0,
+        "silo": "1"
+      }
+    ],
+    "observaciones": ""
+  },
+  {
+    "pedido_id": 80,
+    "created_at": "2026-11-29 01:11:29",
     "granja": "0001",
     "fecha_pedido": "20261129",
     "lote_granja": "03",
-    "kilos_totales": 5900.0,
+    "kilos_totales": 5000.0,
     "lines": [
       {
         "pienso": "CC-21",
-        "kilos": 5900.0,
-        "silo": "1"
+        "kilos": 5000.0,
+        "silo": "2"
       }
     ],
     "observaciones": ""

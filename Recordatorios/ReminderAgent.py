@@ -95,10 +95,11 @@ class ReminderAgent:
     def _normalize_reminder_fields(self, reminder):
         # Convierte (en caso de None) a "", para pasarlo por el .strip()
         reminder["ReminderId"] = str(reminder.get("ReminderId") or "").strip()
-        reminder["Texto"] = str(reminder.get("Texto") or "").strip()
-        reminder["Fecha"] = str(reminder.get("Fecha") or "").strip()
-        reminder["Hora"] = str(reminder.get("Hora") or "").strip()
+        reminder["Texto"] = (reminder.get("Texto") or "").strip()
+        reminder["Fecha"] = (reminder.get("Fecha") or "").strip()
+        reminder["Hora"] = (reminder.get("Hora") or "").strip()
         reminder["Tono"] = self._normalizeTone(reminder.get("Tono"))
+
 
     # Descripción: Marca Validado como "No" y devuelve el estado a REM_CAPTURE cuando falla la validación del recordatorio, asignando un mensaje claro para pantalla y voz según el motivo concreto del fallo.
     def _handle_validation_error(self, model_parms, reason):
